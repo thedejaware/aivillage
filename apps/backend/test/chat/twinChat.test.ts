@@ -202,7 +202,7 @@ describe("do_action / talk_to message", () => {
     const tool = buildChatTools(villagers).find((t) => t.name === "do_action")!;
     expect(tool.description).toContain("wash_hands");
     expect(tool.description).toContain("hug");
-    expect(tool.input_schema.required).toEqual(["say", "action"]);
+    expect(tool.input_schema.required).toEqual(["language", "say", "action"]);
   });
   it("do_action lists the Main Street activities and says a partner can be invited", () => {
     const tool = buildChatTools(villagers).find((t) => t.name === "do_action")!;
@@ -273,6 +273,12 @@ describe("chat prompts: my twin is me", () => {
       expect(p).toContain("You: On it!"); // …but the old order must not look unanswered
     });
 
+    it(`${label}: answers in the language of the newest message, not of the chat before`, () => {
+      const p = build(twin, ctx, "where is Sena?");
+      expect(p).toMatch(/Answer in the language of this newest message/);
+      expect(p.indexOf("Answer in the language")).toBeGreaterThan(p.indexOf(`They just said: "where is Sena?"`));
+    });
+
     it(`${label}: a question is answered in words, and the twin knows what it is doing`, () => {
       expect(build(twin, ctx, "what are you doing?")).toMatch(/A question or small talk gets an answer in words only/);
       expect(build(twin, ctx, "what are you doing?")).toContain("Right now you are: nothing special.");
@@ -308,6 +314,19 @@ describe("tools carry what the twin says aloud", () => {
       expect(t.input_schema.properties).toHaveProperty("say");
       expect(t.input_schema.required).toContain("say");
     }
+  });
+  it("names the language of the newest message before it speaks (a rule alone lost to the chat before)", () => {
+    for (const t of buildChatTools(["Sena"])) {
+      expect(Object.keys(t.input_schema.properties).slice(0, 2)).toEqual(["language", "say"]);
+      expect(t.input_schema.required?.slice(0, 2)).toEqual(["language", "say"]);
+      expect((t.input_schema.properties.language as { description: string }).description).toMatch(/not of the chat before.*names/);
+    }
+    const empty = { history: [], villageMemories: [], ownerFacts: [], villagers: [], myZone: "plaza" };
+    // it named English and still wrote Turkish until this was the very last line
+    expect(buildChatToolPrompt(twin, empty, "ok stop").split("\n").pop()).toMatch(/^The message to answer now: "ok stop"\. First name its language/);
+    const p = buildChatPrompt(twin, empty, "hi");
+    expect(p).toContain(`{"language":"...","reply":"..."`);
+    expect(parseChatReply('{"language":"English","reply":"Hi!","facts":[]}').reply).toBe("Hi!");
   });
   it("shows the 'say' of the call, never the thinking around it", () => {
     const talk = { name: "just_talk", input: { say: "I'm at the stage!" } };
@@ -372,7 +391,7 @@ describe("two orders in one message", () => {
     expect(turn({ name: "invite_along", input: { name: "Ravi", place: "kitchen", action: "cook" } }).command).toEqual({ type: "act", action: "cook", target: "Ravi" });
   });
   it("'say' is for the player, not for the villager", () => {
-    for (const t of buildChatTools(v)) expect((t.input_schema.properties.say as { description: string }).description).toMatch(/person writing to you.*never to a villager/);
+    for (const t of buildChatTools(v)) expect((t.input_schema.properties.say as { description: string }).description).toMatch(/person writing to you, in that language.*not the words you will say to a villager/);
   });
   it("just_talk alone is marked as only talk", () => {
     expect(turn({ name: "just_talk", input: { say: "Hi!" } }).talkOnly).toBe(true);

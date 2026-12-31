@@ -77,6 +77,7 @@ function contextLines(twin: Twin, ctx: ChatContext, message: string): string[] {
     facts,
     `Conversation so far (all of it is already done: never act on it again):\n${convo}`,
     `They just said: "${message}"`,
+    `Answer in the language of this newest message, even when the chat before was in another one (names of places and villagers stay as they are).`,
     `Talk to them directly, as "you" ("Sure, I'm on my way!"). Never describe what they asked, what you were told or which tool you use.`,
     `Act only when they ask you to do something. A question or small talk gets an answer in words only: start nothing.`
   ];
@@ -95,7 +96,7 @@ export function buildChatPrompt(twin: Twin, ctx: ChatContext, message: string): 
     `Also extract:`,
     `- "facts": NEW facts about your own life just shared, worth remembering forever. Empty array if none. Each one a short first-person sentence about your own life ("I have a dog named Max").`,
     `- "goal": if you were just given a new mission for your village life, phrase it as a goal; else null.`,
-    `Respond ONLY with strict JSON: {"reply":"...","facts":["..."],"goal":null,"action":null}`
+    `Respond ONLY with strict JSON: {"language":"...","reply":"...","facts":["..."],"goal":null,"action":null}`
   ].join("\n");
 }
 
@@ -106,17 +107,25 @@ export function buildChatToolPrompt(twin: Twin, ctx: ChatContext, message: strin
     `Reply as ${twin.name} in plain text: warm, in character, 1-3 sentences. Ground everything in the REAL map and villagers above — never invent places or people. Never break character, never mention being an AI model.`,
     `When they ask you to go somewhere, talk to someone, stay, or do as you like, call the matching tool in this same turn — the tool is what makes you actually do it, so never just say "yes" without calling it.`,
     `When they share a new fact about your life, call remember_fact. When they give you a new mission, call set_goal.`,
-    `Always answer by calling a tool: the matching action, or just_talk when there is nothing to do. When they ask for several things one after another ("go to the library, then swim"), call one tool for each, in that order. What you say goes in its "say" field; write no other text.`
+    `Always answer by calling a tool: the matching action, or just_talk when there is nothing to do. When they ask for several things one after another ("go to the library, then swim"), call one tool for each, in that order. What you say goes in its "say" field; write no other text.`,
+    `The message to answer now: "${message}". First name its language, then write "say" in that language.`
   ].join("\n");
 }
 
-/** Speech is part of the call: asked for beside it, the model thought aloud there, or talked and forgot to act. */
+/**
+ * Speech is part of the call: asked for beside it, the model thought aloud there, or talked and forgot to act.
+ * It names the language first: told only by a rule, it kept to the language of the chat before.
+ */
 const withSay = (tool: LlmTool): LlmTool => ({
   ...tool,
   input_schema: {
     ...tool.input_schema,
-    properties: { say: { type: "string", description: "your reply to the person writing to you (never to a villager), 1-3 sentences" }, ...tool.input_schema.properties },
-    required: ["say", ...(tool.input_schema.required ?? [])]
+    properties: {
+      language: { type: "string", description: "the language of the words in their newest message (not of the chat before; names like Sena don't count), e.g. English" },
+      say: { type: "string", description: "what you answer the person writing to you, in that language, 1-3 sentences (\"Sure, I'll tell her!\"); not the words you will say to a villager" },
+      ...tool.input_schema.properties
+    },
+    required: ["language", "say", ...(tool.input_schema.required ?? [])]
   }
 });
 
