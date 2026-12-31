@@ -267,8 +267,67 @@ function parseClause(clause: string, villagers: string[]): TwinCommand | null {
   return null;
 }
 
+const PERSUADE_VERB_RE = /\b(?:convince|persuade)\s+/i;
+const ASK_TO_RE = /\bask\s+/i;
+const PRONOUN_RE = /^(?:her|him|them)\b/i;
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The villager named last in `text` ("go talk to Sena and …" → Sena). */
+function lastNamed(text: string, villagers: string[]): string | null {
+  let best: { name: string; at: number } | null = null;
+  for (const v of villagers) {
+    const at = text.toLowerCase().search(new RegExp(`\\b${escapeRe(v.toLowerCase())}\\b`));
+    if (at >= 0 && (!best || at > best.at)) best = { name: v, at };
+  }
+  return best?.name ?? null;
+}
+
+/**
+ * "go talk to Sena and convince her to go to the cinema", "persuade Ravi to
+ * forgive Aiko", "ask Sena to cook pasta with me" → a persuasion. Returns
+ * undefined when the message isn't about convincing anyone, and null when it is
+ * but names nobody in the village (so it isn't read as some other order).
+ */
+function parsePersuade(message: string, villagers: string[]): TwinCommand | null | undefined {
+  const text = message.trim().replace(/[.!?]+$/, "");
+  const verb = PERSUADE_VERB_RE.exec(text);
+  const ask = verb ? null : ASK_TO_RE.exec(text);
+  const m = verb ?? ask;
+  if (!m) return undefined;
+  const after = text.slice(m.index + m[0].length);
+  let name = matchVillager(after.toLowerCase(), villagers);
+  let rest: string;
+  if (name) rest = after.slice(name.length);
+  else if (verb && PRONOUN_RE.test(after)) {
+    name = lastNamed(text.slice(0, m.index), villagers);
+    rest = after.replace(PRONOUN_RE, "");
+  } else return verb ? null : undefined; // "ask me anything" is just talk
+  if (!name) return null;
+  const toGoal = /^\s*to\s+(.+)$/i.exec(rest);
+  if (ask && !toGoal) return undefined;
+  const goal = (toGoal?.[1] ?? rest.replace(/^\s*that\s+/i, "")).trim();
+  return goal ? { type: "persuade", targetName: name, goal } : { type: "talk_to", targetName: name };
+}
+
+const WH_QUESTION_RE = /^(?:what|where|who|whose|which|why|how|when)(?:'s|'re|\s+(?:am|is|are|was|were|do|does|did|have|has|had|will|can|could|would|should)(?:n't)?)\b/;
+const YES_NO_QUESTION_RE = /^(?:am|is|are|was|were|do|does|did|have|has|had)(?:n't)?\s/;
+/** Said as a question, but asks the twin to do something ("why don't you dance?", "do you want to swim?"). */
+const INVITING_RE = /^why (?:don't|do not|not|won't)\b|\b(?:do you|would you) (?:want|wanna|like to|fancy)\b|\bwith me\b/;
+/** "do you like to sing?" asks about the twin; only "would you like to" invites. */
+const LIKES_RE = /^do you like to\b/;
+
+/** A question that only wants an answer in words ("what are you doing now?"): the twin must not start anything. */
+export function isPlainQuestion(message: string): boolean {
+  const text = message.trim().toLowerCase().replace(/’/g, "'").replace(/[.!?\s]+$/, "");
+  if (/[.!?;,\n]/.test(text)) return false; // more than one sentence: an order may follow
+  if (!WH_QUESTION_RE.test(text) && !YES_NO_QUESTION_RE.test(text)) return false;
+  return LIKES_RE.test(text) || !INVITING_RE.test(text);
+}
+
 /** Detect a clear owner command in a chat message. Returns null for normal conversation. */
 export function parseCommand(message: string, villagers: string[]): TwinCommand | null {
+  const persuade = parsePersuade(message, villagers);
+  if (persuade !== undefined) return persuade;
   const clauses = message.toLowerCase().split(/[.!?;,\n]+/).map((c) => c.trim()).filter(Boolean);
   for (const c of clauses) {
     const cmd = parseClause(c, villagers);
@@ -385,6 +444,22 @@ export function applyCommand(
         changed: true
       };
     }
+    case "persuade": {
+      const target = findTwin(all, twin, cmd.targetName);
+      if (!target) return { twin, target: null, changed: false, refusal: `I can't find ${cmd.targetName} in the village` };
+      return {
+        twin: {
+          ...twin,
+          locationZone: target.locationZone,
+          order: hold({
+            kind: "talk_to", zone: target.locationZone, targetName: target.name,
+            label: `Going to convince ${target.name}`, goal: cmd.goal
+          })
+        },
+        target,
+        changed: true
+      };
+    }
     case "act": {
       const resolved = resolveAction({ action: cmd.action, target: cmd.target, label: cmd.label, emoji: cmd.emoji });
       if (!resolved.ok) return { twin, target: null, changed: false, refusal: resolved.reason };
@@ -438,6 +513,8 @@ export function commandAck(_twinName: string, cmd: TwinCommand): string {
       return `On my way to ${zoneName(cmd.zone)}!`;
     case "talk_to":
       return cmd.message ? `I'll tell ${cmd.targetName} right away.` : `Going to find ${cmd.targetName} right now.`;
+    case "persuade":
+      return `Going to find ${cmd.targetName} — I'll try to convince them!`;
     case "act": {
       const def = findAction(cmd.action);
       if (def?.id === "cook" && cmd.dish) return `${def.emoji} On it — ${isDrinkLook(cmd.dish.look) ? "making" : "cooking"} ${cmd.dish.name}!`;

@@ -301,3 +301,12 @@ describe("the kitchen and the library in the plan", () => {
     expect(seen.has("read_library") || seen.has("study")).toBe(true);
   });
 });
+
+describe("buildNextStepPrompt: my twin is me", () => {
+  it("reads the player's facts as the twin's own life", () => {
+    const p = buildNextStepPrompt(me, ctxFor(64, [], { ownerFacts: ["Owner has a dog"] }));
+    expect(p).not.toMatch(/your owner|owner asked|owner wants|owner must|owner is in charge/i);
+    expect(p).toContain("About your own life");
+    expect(p).toContain("- Owner has a dog");
+  });
+});

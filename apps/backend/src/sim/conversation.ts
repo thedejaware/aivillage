@@ -6,7 +6,7 @@ export interface ConversePair {
   b: Twin;
   scoreAtoB: number; // current feelings A -> B
   scoreBtoA: number; // current feelings B -> A
-  /** A's owner asked A to pass this on to B ("tell Ravi dinner is ready") */
+  /** something A wants to tell B, as A's own news or wish ("dinner is ready") */
   message?: string | null;
 }
 
@@ -24,7 +24,7 @@ export function buildConversePrompt(p: ConversePair): string {
     `Current relationship: ${a.name} sees ${b.name} as a ${labelAtoB} (score ${scoreAtoB}). ${b.name} sees ${a.name} as a ${labelBtoA} (score ${scoreBtoA}).`,
     ``,
     ...(message
-      ? [`${a.name}'s owner asked ${a.name} to pass on this message to ${b.name}: "${message}". ${a.name} delivers it in the first line, in their own words; ${b.name} reacts to it.`, ``]
+      ? [`${a.name} has something to tell ${b.name}: "${message}". It is ${a.name}'s own news or wish: ${a.name} says it in the first line, in their own words, and never mentions anyone asking them to. ${b.name} reacts to it.`, ``]
       : []),
     `Write a SHORT exchange of 2-4 lines, alternating between the two speakers. Then decide:`,
     `- deltaAtoB: integer in [-20,20] — how much ${a.name}'s feelings toward ${b.name} shift (most chats ±1..6; big only for conflict/bonding).`,

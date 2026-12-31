@@ -20,7 +20,7 @@ export interface WorldTwinView {
   say: string | null;
   flag: string | null;
   /** active owner order, if any — the renderer walks the twin there and holds it */
-  order: (Pick<OwnerOrder, "kind" | "zone" | "targetName" | "label"> & { action?: OwnerOrder["action"]; issuedAt?: string; auto?: boolean }) | null;
+  order: (Pick<OwnerOrder, "kind" | "zone" | "targetName" | "label"> & { action?: OwnerOrder["action"]; issuedAt?: string; auto?: boolean; goal?: string | null }) | null;
   appearance: Appearance;
   /** the player's own twin */
   isMain: boolean;
@@ -192,7 +192,7 @@ export function toWorldState(input: ToWorldStateInput): WorldState {
       say: input.saysByTwinId?.[t.id] ?? null,
       flag: input.flagByTwinId?.[t.id] ?? null,
       order: t.order && isOrderActive(t.order, now)
-        ? { kind: t.order.kind, zone: t.order.zone, targetName: t.order.targetName, label: t.order.label, action: t.order.action ?? null, issuedAt: t.order.issuedAt, ...(t.order.auto ? { auto: true } : {}) }
+        ? { kind: t.order.kind, zone: t.order.zone, targetName: t.order.targetName, label: t.order.label, action: t.order.action ?? null, issuedAt: t.order.issuedAt, ...(t.order.auto ? { auto: true } : {}), ...(t.order.goal ? { goal: t.order.goal } : {}) }
         : null,
       appearance: validateAppearance(t.appearance),
       isMain: t.role === "main",
@@ -230,7 +230,7 @@ export const ZONE_EMOJI: Record<string, string> = {
 export function orderStatus(order: NonNullable<WorldTwinView["order"]>, arrived: boolean): string {
   if (order.kind === "stay") return `📍 ${order.label}`;
   if (!arrived) return `🚶 ${order.label}`;
-  if (order.kind === "talk_to") return `💬 Talking with ${order.targetName}`;
+  if (order.kind === "talk_to") return order.goal ? `🗣️ Convincing ${order.targetName}` : `💬 Talking with ${order.targetName}`;
   if (order.kind === "act" && order.action) {
     const act = order.action;
     if (act.refused) return `🙅 ${act.targetName} said no to ${/^[aeiou]/i.test(act.label) ? "an" : "a"} ${act.label}`;
@@ -277,8 +277,9 @@ export interface ConversationView {
   createdAt: string; // ISO
   /** where it happened (a zone id), null if unknown */
   zone: string | null;
-  /** "chat": twins talking on their own; "talk": an owner's "talk to X" order; "bigmove": a confession, confrontation… */
-  kind: "chat" | "talk" | "bigmove";
+  /** "chat": twins talking on their own; "talk": a "talk to X"; "bigmove": a confession, confrontation…;
+   *  "persuade": one twin trying to convince another; "invite": an invitation to the player's twin */
+  kind: "chat" | "talk" | "bigmove" | "persuade" | "invite";
   /** the twins in it, in speaking order (names and colours as they were then) */
   twins: { id: string; name: string; colorHex: number }[];
   /** every line, in order (a big move has one line: the narration) */

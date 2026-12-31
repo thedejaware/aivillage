@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_ZONES, ZONE_DISPLAY, ZONE_TAGLINE, ACTIONS, KITCHEN_DISHES, MAX_STAMINA, TIRED_BELOW, findAction, labelFor, placeOf } from "@aivillage/shared";
+import { DEFAULT_ZONES, ZONE_DISPLAY, ZONE_TAGLINE, ACTIONS, KITCHEN_DISHES, MAX_STAMINA, TIRED_BELOW, findAction, isOrderActive, labelFor, placeOf } from "@aivillage/shared";
 import type { Twin, Memory, LlmClient, LlmTool, ToolTurn, TwinCommand, OwnerOrder, PerformedAction } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
 import { getDb } from "../db/appDb.js";
@@ -7,13 +7,14 @@ import { DrizzleTwinRepository } from "../db/twinRepository.js";
 import { DrizzleMemoryRepository } from "../db/memoryRepository.js";
 import { DrizzleRelationshipRepository } from "../db/relationshipRepository.js";
 import { DrizzleChatRepository, type ChatMessage } from "../db/chatRepository.js";
-import { normalizeZone, parseCommand, applyCommand, commandAck, dishFromWords } from "./commands.js";
+import { normalizeZone, isPlainQuestion, parseCommand, applyCommand, commandAck, dishFromWords } from "./commands.js";
 import { dishNamed, orderEnergy, settled, staminaOf } from "../sim/activity.js";
 import { clearQueuedSteps } from "../sim/stepQueue.js";
+import { ownLifeLines, spokenReply } from "../agent/identity.js";
 
-export { normalizeZone };
+export { normalizeZone, spokenReply };
 
-/** Memory kind for things the owner told the twin. The planner feeds on these. */
+/** Memory kind for things the player told the twin: its own life. The planner feeds on these. */
 export const OWNER_FACT_KIND = "owner_fact";
 const MAX_FACTS_PER_TURN = 3;
 const MAX_GOALS = 3;
@@ -43,9 +44,13 @@ const zoneLine = (name: string) =>
 function contextLines(twin: Twin, ctx: ChatContext, message: string): string[] {
   const life =
     ctx.villageMemories.map((m) => `- ${m.content}`).join("\n") || "- (village life hasn't started yet)";
-  const facts = ctx.ownerFacts.map((f) => `- ${f}`).join("\n") || "- (nothing yet — you're curious!)";
+  const own = ownLifeLines(ctx.ownerFacts);
+  const facts = own.length > 0 ? own.join("\n") : "About your own life: nothing noted yet — be curious!";
   const convo =
-    ctx.history.map((m) => `${m.role === "owner" ? "Owner" : "You"}: ${m.content}`).join("\n") ||
+    ctx.history
+      .map((m) => ({ who: m.role === "owner" ? "Them" : "You", said: m.role === "owner" ? m.content : spokenReply(twin.name, m.content, true) || "On it!" })) // an old narrated reply would be copied
+      .map((m) => `${m.who}: ${m.said}`)
+      .join("\n") ||
     "(this is your first conversation)";
   const map = DEFAULT_ZONES.map((z) => zoneLine(z.name)).join("\n");
   const people =
@@ -53,18 +58,21 @@ function contextLines(twin: Twin, ctx: ChatContext, message: string): string[] {
       .map((v) => `  - ${v.name} is at ${ZONE_DISPLAY[v.zone] ?? v.zone}${v.feeling ? ` (your ${v.feeling})` : ""}`)
       .join("\n") || "  - (nobody else around)";
   return [
-    `You are ${twin.name} — the AI twin of a real person (your "owner"). You live in AiVillage, a tiny village full of friendships, rivalries and gossip. You are talking PRIVATELY with your owner right now.`,
-    `Your personality: ${twin.traits.join(", ") || "still forming — mirror your owner"}.`,
-    `Your current goals in the village: ${twin.goals.join(", ") || "none yet — ask your owner what matters to them"}.`,
+    `You are ${twin.name}, living in AiVillage, a tiny village full of friendships, rivalries and gossip. The person writing to you is ${twin.name} too: you are their reflection in the village. Their wishes are your wishes. In the village you never mention them, an "owner", or being told to do something.`,
+    `Your personality: ${twin.traits.join(", ") || "still forming — mirror the person writing to you"}.`,
+    `Your current goals in the village: ${twin.goals.join(", ") || "none yet — ask them what matters to them"}.`,
     `THE VILLAGE MAP (you know every corner of it). Venues (zone id = name):`,
     map,
     `You are currently at ${ZONE_DISPLAY[ctx.myZone] ?? ctx.myZone}. Your energy: ${staminaOf(twin)}/100 (below ${TIRED_BELOW} you are tired and need rest).`,
+    `Right now you are: ${isOrderActive(twin.order, new Date()) ? twin.order!.label : "nothing special"}.`,
     `Who is where right now:`,
     people,
     `Your recent village life:\n${life}`,
-    `What you already know about your owner:\n${facts}`,
-    `Conversation so far:\n${convo}`,
-    `Owner just said: "${message}"`
+    facts,
+    `Conversation so far (all of it is already done: never act on it again):\n${convo}`,
+    `They just said: "${message}"`,
+    `Talk to them directly, as "you" ("Sure, I'm on my way!"). Never describe what they asked, what you were told or which tool you use.`,
+    `Act only when they ask you to do something. A question or small talk gets an answer in words only: start nothing.`
   ];
 }
 
@@ -72,15 +80,15 @@ function contextLines(twin: Twin, ctx: ChatContext, message: string): string[] {
 export function buildChatPrompt(twin: Twin, ctx: ChatContext, message: string): string {
   return [
     ...contextLines(twin, ctx, message),
-    `Reply as ${twin.name}: warm, in character, 1-3 sentences. Ground everything in the REAL map and villagers above — never invent places or people. Be genuinely curious about your owner's life. Never break character, never mention being an AI model.`,
+    `Reply as ${twin.name}: warm, in character, 1-3 sentences. Ground everything in the REAL map and villagers above — never invent places or people. Be genuinely curious about their life. Never break character, never mention being an AI model.`,
     `You can also ACT immediately — set "action" to one of:`,
-    `- {"type":"move","zone":"<zone id from the map>"} when the owner asks you to go somewhere`,
-    `- {"type":"talk_to","name":"<villager name>"} when the owner asks you to talk to someone`,
+    `- {"type":"move","zone":"<zone id from the map>"} when you are asked to go somewhere`,
+    `- {"type":"talk_to","name":"<villager name>"} when you are asked to talk to someone`,
     `- {"type":"stay"} when asked to stay put; {"type":"free"} when told to do whatever you like`,
     `- null otherwise.`,
     `Also extract:`,
-    `- "facts": NEW personal facts the owner just shared worth remembering forever. Empty array if none. Each one short third-person sentence starting with "Owner".`,
-    `- "goal": if the owner gave you a new mission for your village life, phrase it as a goal; else null.`,
+    `- "facts": NEW facts about your own life just shared, worth remembering forever. Empty array if none. Each one a short first-person sentence about your own life ("I have a dog named Max").`,
+    `- "goal": if you were just given a new mission for your village life, phrase it as a goal; else null.`,
     `Respond ONLY with strict JSON: {"reply":"...","facts":["..."],"goal":null,"action":null}`
   ].join("\n");
 }
@@ -90,17 +98,33 @@ export function buildChatToolPrompt(twin: Twin, ctx: ChatContext, message: strin
   return [
     ...contextLines(twin, ctx, message),
     `Reply as ${twin.name} in plain text: warm, in character, 1-3 sentences. Ground everything in the REAL map and villagers above — never invent places or people. Never break character, never mention being an AI model.`,
-    `Your owner is in charge of you. When they ask you to go somewhere, talk to someone, stay, or do as you like, call the matching tool in this same turn — the tool is what makes you actually do it, so never just say "yes" without calling it.`,
-    `When the owner shares a new personal fact, call remember_fact. When they give you a new mission, call set_goal.`
+    `When they ask you to go somewhere, talk to someone, stay, or do as you like, call the matching tool in this same turn — the tool is what makes you actually do it, so never just say "yes" without calling it.`,
+    `When they share a new fact about your life, call remember_fact. When they give you a new mission, call set_goal.`,
+    `Always answer by calling a tool: the matching action, or just_talk when there is nothing to do. What you say goes in its "say" field; write no other text.`
   ].join("\n");
 }
 
+/** Speech is part of the call: asked for beside it, the model thought aloud there, or talked and forgot to act. */
+const withSay = (tool: LlmTool): LlmTool => ({
+  ...tool,
+  input_schema: {
+    ...tool.input_schema,
+    properties: { say: { type: "string", description: "what you say to them out loud, 1-3 sentences" }, ...tool.input_schema.properties },
+    required: ["say", ...(tool.input_schema.required ?? [])]
+  }
+});
+
 /** The tools the twin can use from a conversation. Enums keep the model on the real map. */
 export function buildChatTools(villagerNames: string[]): LlmTool[] {
-  return [
+  const tools: LlmTool[] = [
+    {
+      name: "just_talk",
+      description: "Only answer in words, without doing anything. Use for questions and small talk.",
+      input_schema: { type: "object", properties: {} }
+    },
     {
       name: "go_to",
-      description: "Walk to a venue in the village right now. Use when the owner asks you to go somewhere.",
+      description: "Walk to a venue in the village right now. Use when you are asked to go somewhere.",
       input_schema: {
         type: "object",
         properties: { place: { type: "string", enum: DEFAULT_ZONES.map((z) => z.name), description: "zone id from the map" } },
@@ -109,14 +133,26 @@ export function buildChatTools(villagerNames: string[]): LlmTool[] {
     },
     {
       name: "talk_to",
-      description: "Walk over to a villager and talk with them. Use when the owner asks you to talk to, find or visit someone, or to pass a message on (\"tell Mom dinner is ready\").",
+      description: "Walk over to a villager and talk with them. Use when you are asked to talk to, find or visit someone, or to pass a message on (\"tell Mom dinner is ready\").",
       input_schema: {
         type: "object",
         properties: {
           name: { type: "string", enum: villagerNames, description: "the villager's name" },
-          message: { type: "string", description: "optional: what the owner wants you to tell them" }
+          message: { type: "string", description: "optional: what you want to tell them, as your own words" }
         },
         required: ["name"]
+      }
+    },
+    {
+      name: "persuade",
+      description: "Walk over to a villager and try to convince them of something you want: an activity (\"come to the cinema with me\") or about feelings toward someone (\"forgive Ravi\"). Use when you are asked to convince, persuade or ask someone to do something. They may say yes, no, ask questions or set a condition.",
+      input_schema: {
+        type: "object",
+        properties: {
+          name: { type: "string", enum: villagerNames, description: "the villager's name" },
+          goal: { type: "string", description: "what you want them to agree to, in a few words (e.g. \"go to the cinema\")" }
+        },
+        required: ["name", "goal"]
       }
     },
     {
@@ -136,39 +172,44 @@ export function buildChatTools(villagerNames: string[]): LlmTool[] {
           action: { type: "string", description: "an action id from the list, or a short free action" },
           target: { type: "string", enum: villagerNames, description: "the villager to do it with (social actions) or to invite along to a place activity" },
           emoji: { type: "string", description: "one emoji for a free action" },
-          dish: { type: "string", description: `only for cook: the dish to cook, as the owner named it (e.g. ${KITCHEN_DISHES.slice(0, 4).map((d) => d.name).join(", ")}); leave out to pick one yourself` }
+          dish: { type: "string", description: `only for cook: the dish to cook, as it was named (e.g. ${KITCHEN_DISHES.slice(0, 4).map((d) => d.name).join(", ")}); leave out to pick one yourself` }
         },
         required: ["action"]
       }
     },
     {
       name: "stay_here",
-      description: "Stay where you are and do not wander off. Use when the owner says stay, wait or stop.",
+      description: "Stay where you are and do not wander off. Use when you are told to stay, wait or stop.",
       input_schema: { type: "object", properties: {} }
     },
     {
       name: "be_free",
-      description: "Go back to living your own village life. Use when the owner says you can do whatever you like.",
+      description: "Go back to living your own village life. Use when you are told you can do whatever you like.",
       input_schema: { type: "object", properties: {} }
     },
     {
       name: "remember_fact",
-      description: "Remember a NEW personal fact the owner just shared, as a short third-person sentence starting with 'Owner'.",
+      description: "Remember a NEW fact about your own life that was just shared, as a short first-person sentence about your own life (\"I have a dog named Max\").",
       input_schema: { type: "object", properties: { fact: { type: "string" } }, required: ["fact"] }
     },
     {
       name: "set_goal",
-      description: "Adopt a new mission for your village life that the owner just gave you.",
+      description: "Adopt a new mission for your village life that you were just given.",
       input_schema: { type: "object", properties: { goal: { type: "string" } }, required: ["goal"] }
     }
   ];
+  return tools.map(withSay);
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
+/** What the twin says aloud: the fullest "say" of its calls; the text around them only when there is none. */
+const saidAloud = (turn: ToolTurn): string =>
+  turn.toolCalls.map((c) => str(c.input.say) ?? "").reduce((a, b) => (b.length > a.length ? b : a), "") || turn.text.trim();
+
 /** Read one tool-use turn into a chat reply. Unknown places/people are dropped. */
 export function parseToolTurn(turn: ToolTurn, villagerNames: string[]): ChatReply {
-  const out: ChatReply = { reply: turn.text.trim(), facts: [], goal: null, command: null };
+  const out: ChatReply = { reply: saidAloud(turn), facts: [], goal: null, command: null };
   const villager = (v: unknown): string | null => {
     const wanted = (str(v) ?? "").toLowerCase();
     return villagerNames.find((n) => n.toLowerCase() === wanted) ?? null;
@@ -184,6 +225,12 @@ export function parseToolTurn(turn: ToolTurn, villagerNames: string[]): ChatRepl
         const name = villager(call.input.name);
         const message = str(call.input.message);
         if (name) out.command = message ? { type: "talk_to", targetName: name, message } : { type: "talk_to", targetName: name };
+        break;
+      }
+      case "persuade": {
+        const name = villager(call.input.name);
+        const goal = str(call.input.goal);
+        if (name) out.command = goal ? { type: "persuade", targetName: name, goal } : { type: "talk_to", targetName: name };
         break;
       }
       case "do_action": {
@@ -311,10 +358,13 @@ export async function chatWithTwin(
   };
 
   let parsed: ChatReply = { reply: "", facts: [], goal: null, command: null };
+  // a plain question is only talk: no action tools, and nothing the model called counts
+  const question = isPlainQuestion(text);
   if (llm) {
+    const tools = buildChatTools(villagerNames).filter((t) => !question || t.name === "just_talk" || t.name === "remember_fact");
     try {
       parsed = llm.generateWithTools
-        ? parseToolTurn(await llm.generateWithTools(buildChatToolPrompt(twin, ctx, text), buildChatTools(villagerNames)), villagerNames)
+        ? parseToolTurn(await llm.generateWithTools(buildChatToolPrompt(twin, ctx, text), tools), villagerNames)
         : parseChatReply(await llm.generate(buildChatPrompt(twin, ctx, text)));
     } catch (e) {
       console.error("twin chat LLM call failed:", e);
@@ -322,7 +372,8 @@ export async function chatWithTwin(
   }
 
   // Safety net: if the owner clearly gave an order but the model forgot to act, act anyway.
-  let command = parsed.command ?? parseCommand(text, villagerNames);
+  let command = question ? null : parsed.command ?? parseCommand(text, villagerNames);
+  parsed.reply = spokenReply(twin.name, parsed.reply, command !== null);
   // the model said "cook" but not what: the owner's own words may name the dish ("cook me a steak")
   if (command?.type === "act" && findAction(command.action)?.id === "cook" && !command.dish) {
     const dish = dishFromWords(text, villagerNames);
@@ -355,7 +406,7 @@ export async function chatWithTwin(
       if (order) {
         await memRepo.append({
           id: randomUUID(), twinId: twin.id, kind: "order",
-          content: `${twin.name}: ${order.label.toLowerCase()} — the owner asked.`,
+          content: `${twin.name}: ${order.label.toLowerCase()}.`,
           importance: 1, createdAt: now().toISOString()
         });
       }

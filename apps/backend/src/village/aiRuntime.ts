@@ -25,7 +25,7 @@ export class VillageAi {
   }
 
   async chattiness(): Promise<Chattiness> {
-    return (await this.load())?.chattiness ?? "normal";
+    return (await this.load())?.chattiness ?? "calm";
   }
 }
 

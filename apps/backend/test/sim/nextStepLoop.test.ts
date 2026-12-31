@@ -83,7 +83,7 @@ const twin = async (id: string) => (await new DrizzleTwinRepository(tdb.db).getB
 
 describe("startNextStepLoop", () => {
   it("does nothing while nobody is watching (energy frozen)", async () => {
-    const id = await addTwin("Memo", { stamina: 50 });
+    const id = await addTwin("Memo", { main: true, stamina: 50 });
     const llm = fakeLlm({ Memo: step("pool", "swim") });
     const l = loop({ llm, watched: () => false });
     expect(await l.tick()).toBe(0);
@@ -93,7 +93,7 @@ describe("startNextStepLoop", () => {
   });
 
   it("a free twin gets its next activity: an auto act order with its energy target, a memory, one world emit", async () => {
-    const id = await addTwin("Memo", { stamina: 80 });
+    const id = await addTwin("Memo", { main: true, stamina: 80 });
     const emitWorld = vi.fn();
     const l = loop({ llm: fakeLlm({ Memo: step("pool", "swim") }), emitWorld });
     expect(await l.tick()).toBe(1);
@@ -110,7 +110,7 @@ describe("startNextStepLoop", () => {
   });
 
   it("sleeping at home aims energy at 100", async () => {
-    const id = await addTwin("Memo", { stamina: 5 });
+    const id = await addTwin("Memo", { main: true, stamina: 5 });
     const l = loop({ llm: fakeLlm({ Memo: step("home", "sleep") }) });
     await l.tick();
     l.stop();
@@ -127,7 +127,7 @@ describe("startNextStepLoop", () => {
     l.stop();
     expect((await twin(owned)).order).toMatchObject({ zone: "maker_space", auto: false });
     expect((await twin(auto)).order).toMatchObject({ zone: "gym" });
-    expect((await twin(free)).order).toMatchObject({ zone: "network_hub", auto: true });
+    expect((await twin(free)).order).toMatchObject({ auto: true }); // a villager: rules, no AI
 
     await sql().unsafe(`update twins set owner_order = null where id = '${owned}'`);
     const l2 = loop({ llm, clock: { now: new Date(T0.getTime() + 1000) } });
@@ -148,23 +148,22 @@ describe("startNextStepLoop", () => {
     }
   });
 
-  it("honours the per-minute cap; the rest wait their turn", async () => {
-    for (let i = 0; i < 5; i++) await addTwin(`T${i}`, { createdSec: i });
-    const clock = { now: T0 };
-    const llm = fakeLlm({}, step("cinema", "watch_movie"));
-    const l = loop({ llm, chattiness: "calm", clock });
-    expect(await l.tick()).toBe(3);
-    expect(await l.tick()).toBe(0); // same minute: budget spent
-    clock.now = new Date(T0.getTime() + 30_000);
-    expect(await l.tick()).toBe(0);
-    clock.now = new Date(T0.getTime() + 61_000);
-    expect(await l.tick()).toBe(2);
+  it("only the player's twin plans with AI; every other twin follows the rules (my twin first)", async () => {
+    const villagers = [];
+    for (let i = 0; i < 5; i++) villagers.push(await addTwin(`T${i}`, { createdSec: i }));
+    const me = await addTwin("Memo", { main: true, createdSec: 9 });
+    const llm = fakeLlm({ Memo: step("cinema", "watch_movie") });
+    const l = loop({ llm, chattiness: "calm" });
+    expect(await l.tick()).toBe(6);
     l.stop();
-    expect(llm.generate).toHaveBeenCalledTimes(5);
+    expect(llm.generate).toHaveBeenCalledTimes(1);
+    expect(String(llm.generate.mock.calls[0][0])).toMatch(/You are Memo,/);
+    expect((await twin(me)).order!.zone).toBe("cinema");
+    for (const id of villagers) expect((await twin(id)).order).toMatchObject({ auto: true });
   });
 
   it("a failed AI call still moves the twin (rule-based step)", async () => {
-    const id = await addTwin("Memo", { stamina: 90 });
+    const id = await addTwin("Memo", { main: true, stamina: 90 });
     const l = loop({ llm: { generate: async () => { throw new Error("boom"); } } });
     expect(await l.tick()).toBe(1);
     l.stop();
@@ -182,7 +181,7 @@ describe("startNextStepLoop", () => {
 
   it("a full place is never chosen (5th rider goes elsewhere)", async () => {
     for (let i = 0; i < 4; i++) await addTwin(`Rider${i}`, { order: order("funfair", true) });
-    const id = await addTwin("Late");
+    const id = await addTwin("Late", { main: true });
     const l = loop({ llm: fakeLlm({ Late: step("funfair", "ride_coaster") }) });
     await l.tick();
     l.stop();
@@ -191,7 +190,7 @@ describe("startNextStepLoop", () => {
 
   it("two twins in one tick can't overfill a place", async () => {
     for (let i = 0; i < gymRoom - 1; i++) await addTwin(`Lifter${i}`, { order: order("gym", true) });
-    const a = await addTwin("A", { createdSec: 1 });
+    const a = await addTwin("A", { main: true, createdSec: 1 });
     const b = await addTwin("B", { createdSec: 2 });
     const l = loop({ llm: fakeLlm({}, step("gym", "work_out")) });
     expect(await l.tick()).toBe(2);
@@ -201,7 +200,7 @@ describe("startNextStepLoop", () => {
   });
 
   it("a tired twin's tiring choice becomes rest", async () => {
-    const id = await addTwin("Memo", { stamina: 8 });
+    const id = await addTwin("Memo", { main: true, stamina: 8 });
     const l = loop({ llm: fakeLlm({ Memo: step("gym", "work_out") }) });
     await l.tick();
     l.stop();
@@ -209,7 +208,7 @@ describe("startNextStepLoop", () => {
   });
 
   it("an invited partner who likes the twin comes along: both go, both will spend energy", async () => {
-    const memo = await addTwin("Memo", { stamina: 80, createdSec: 1 });
+    const memo = await addTwin("Memo", { main: true, stamina: 80, createdSec: 1 });
     const sena = await addTwin("Sena", { stamina: 60, createdSec: 2 });
     await sql().unsafe(`insert into relationships (from_twin_id, to_twin_id, score) values ('${sena}', '${memo}', 20)`);
     const l = loop({ llm: fakeLlm({ Memo: step("cinema", "watch_movie", "Sena") }) });
@@ -222,7 +221,7 @@ describe("startNextStepLoop", () => {
   });
 
   it("a cook step: the dish rides on the order with the kitchen's energy phases; the partner cooks the same dish", async () => {
-    const memo = await addTwin("Memo", { stamina: 80, createdSec: 1 });
+    const memo = await addTwin("Memo", { main: true, stamina: 80, createdSec: 1 });
     const sena = await addTwin("Sena", { stamina: 60, createdSec: 2 });
     await sql().unsafe(`insert into relationships (from_twin_id, to_twin_id, score) values ('${sena}', '${memo}', 20)`);
     const cook = JSON.stringify({ zone: "kitchen", action: "cook", dish: "pasta", partner: "Sena", narrative: "pasta night" });
@@ -239,7 +238,7 @@ describe("startNextStepLoop", () => {
   });
 
   it("a tired twin who planned to cook goes home to sleep instead", async () => {
-    const id = await addTwin("Memo", { stamina: 15 });
+    const id = await addTwin("Memo", { main: true, stamina: 15 });
     const l = loop({ llm: fakeLlm({ Memo: JSON.stringify({ zone: "kitchen", action: "cook", dish: "pasta", partner: null, narrative: "x" }) }) });
     await l.tick();
     l.stop();
@@ -247,7 +246,7 @@ describe("startNextStepLoop", () => {
   });
 
   it("a partner who refuses stays out of it: the twin goes alone and remembers the no", async () => {
-    const memo = await addTwin("Memo", { createdSec: 1 });
+    const memo = await addTwin("Memo", { main: true, createdSec: 1 });
     const sena = await addTwin("Sena", { createdSec: 2 });
     await sql().unsafe(`insert into relationships (from_twin_id, to_twin_id, score) values ('${sena}', '${memo}', -50)`);
     const l = loop({ llm: fakeLlm({ Memo: step("cinema", "watch_movie", "Sena") }) });
@@ -265,7 +264,7 @@ describe("to-do list mode: one AI call plans several activities", () => {
   const after = (clock: { now: Date }, ms: number) => { clock.now = new Date(clock.now.getTime() + ms + 1000); };
 
   it("one AI call → 3 activities in a row; the 4th triggers the second call", async () => {
-    const id = await addTwin("Memo");
+    const id = await addTwin("Memo", { main: true });
     const llm = fakeLlm({ Memo: plan(["pool", "swim"], ["maker_space", "eat"], ["cinema", "watch_movie"]) });
     const clock = { now: T0 };
     const l = loop({ llm, clock });
@@ -291,7 +290,7 @@ describe("to-do list mode: one AI call plans several activities", () => {
     expect((await twin(id)).stamina).toBe(100 - 12 + 4 - 3);
   });
 
-  it("queued steps don't count against the per-minute AI cap", async () => {
+  it("villagers with queued steps and without: no AI call at all", async () => {
     const fresh = [];
     for (let i = 0; i < 4; i++) fresh.push(await addTwin(`New${i}`, { createdSec: i }));
     const planned = [];
@@ -302,15 +301,15 @@ describe("to-do list mode: one AI call plans several activities", () => {
     }
     const llm = fakeLlm({}, plan(["event_space", "sit"], ["network_hub", "read"]));
     const l = loop({ llm, chattiness: "calm" });
-    expect(await l.tick()).toBe(5); // 3 new plans (the cap) + 2 queued steps for free
+    expect(await l.tick()).toBe(6);
     l.stop();
-    expect(llm.generate).toHaveBeenCalledTimes(3);
+    expect(llm.generate).not.toHaveBeenCalled();
     for (const id of planned) expect((await twin(id)).order!.zone).toBe("cinema");
-    expect((await twin(fresh[3])).order).toBeNull(); // waits for next minute's planning slot
+    for (const id of fresh) expect((await twin(id)).order).toMatchObject({ auto: true });
   });
 
   it("a tired twin drops its queue: rest now, and the next plan sees the new energy", async () => {
-    const id = await addTwin("Memo");
+    const id = await addTwin("Memo", { main: true });
     const llm = fakeLlm({ Memo: plan(["pool", "swim"], ["gym", "work_out"], ["cinema", "watch_movie"]) });
     const clock = { now: T0 };
     const l = loop({ llm, clock });
@@ -328,7 +327,7 @@ describe("to-do list mode: one AI call plans several activities", () => {
   });
 
   it("a full place is skipped: the twin moves on to the next planned step", async () => {
-    const id = await addTwin("Memo", { createdSec: 0 });
+    const id = await addTwin("Memo", { main: true, createdSec: 0 });
     const llm = fakeLlm({ Memo: plan(["pool", "swim"], ["gym", "work_out"], ["cinema", "watch_movie"]) });
     const clock = { now: T0 };
     const l = loop({ llm, clock });

@@ -87,7 +87,8 @@ const CREATE_SQL = `
     model text not null,
     api_key text,
     base_url text,
-    chattiness text not null default 'normal',
+    chattiness text not null default 'calm',
+    pace_version integer not null default 0,
     updated_at timestamptz not null default now()
   );
   create table relationships (

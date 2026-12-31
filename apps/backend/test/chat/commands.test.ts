@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { Twin } from "@aivillage/shared";
 import { ORDER_HOLD_MS, actHoldMs, findAction, kitchenEnergyPhases, KITCHEN_DISHES } from "@aivillage/shared";
-import { parseCommand, applyCommand, commandAck, normalizeZone } from "../../src/chat/commands.js";
+import { parseCommand, applyCommand, commandAck, normalizeZone, isPlainQuestion } from "../../src/chat/commands.js";
 
 const VILLAGERS = ["Ravi", "Aiko", "Daniel Park", "Sena"];
 
@@ -452,4 +452,59 @@ describe("commandAck: cooking", () => {
     expect(commandAck("Memo", { type: "act", action: "cook", target: null, dish: { name: "pasta", look: "pasta" } })).toContain("On it — cooking pasta!");
     expect(commandAck("Memo", { type: "act", action: "study", target: null })).toMatch(/On it — study/);
   });
+});
+
+describe("applyCommand: persuade", () => {
+  it("walks over to the target with the goal on the order", () => {
+    const out = applyCommand(me, { type: "persuade", targetName: "Ravi", goal: "go to the cinema" }, [me, ravi], NOW);
+    expect(out.changed).toBe(true);
+    expect(out.target?.id).toBe("ravi");
+    expect(out.twin.order).toMatchObject({ kind: "talk_to", targetName: "Ravi", zone: "event_space", goal: "go to the cinema", label: "Going to convince Ravi" });
+  });
+
+  it("an unknown target is refused", () => {
+    const out = applyCommand(me, { type: "persuade", targetName: "Nobody", goal: "x" }, [me, ravi], NOW);
+    expect(out.changed).toBe(false);
+    expect(out.refusal).toMatch(/can't find Nobody/);
+  });
+});
+
+describe("commandAck: persuade", () => {
+  it("says it will try", () => {
+    expect(commandAck("Me", { type: "persuade", targetName: "Sena", goal: "go to the cinema" })).toBe("Going to find Sena — I'll try to convince them!");
+  });
+});
+
+describe("parseCommand: persuade (convince / persuade / ask X to …)", () => {
+  it("talk to X and convince her/him/them: the target is the named villager", () => {
+    expect(parseCommand("go talk to Sena and convince her to go to the cinema", VILLAGERS)).toEqual({ type: "persuade", targetName: "Sena", goal: "go to the cinema" });
+    expect(parseCommand("Go talk to Ravi and persuade him to cook pasta with me", VILLAGERS)).toEqual({ type: "persuade", targetName: "Ravi", goal: "cook pasta with me" });
+  });
+
+  it("convince / persuade / ask <name> to …", () => {
+    expect(parseCommand("persuade Ravi to forgive Aiko", VILLAGERS)).toEqual({ type: "persuade", targetName: "Ravi", goal: "forgive Aiko" });
+    expect(parseCommand("convince Daniel Park to come swimming", VILLAGERS)).toEqual({ type: "persuade", targetName: "Daniel Park", goal: "come swimming" });
+    expect(parseCommand("please ask Sena to cook pasta with me", VILLAGERS)).toEqual({ type: "persuade", targetName: "Sena", goal: "cook pasta with me" });
+    expect(parseCommand("convince Sena that the gym is fun", VILLAGERS)).toEqual({ type: "persuade", targetName: "Sena", goal: "the gym is fun" });
+  });
+
+  it("plain talk stays talk; no villager or no goal → not a persuasion", () => {
+    expect(parseCommand("talk to Sena", VILLAGERS)).toEqual({ type: "talk_to", targetName: "Sena" });
+    expect(parseCommand("convince her to go to the cinema", VILLAGERS)).toBeNull();
+    expect(parseCommand("I'm trying to convince myself to study", VILLAGERS)?.type).not.toBe("persuade");
+    expect(parseCommand("convince Sena", VILLAGERS)).toEqual({ type: "talk_to", targetName: "Sena" });
+  });
+});
+
+describe("isPlainQuestion: a question is only talk", () => {
+  it.each([
+    "what are you doing now?", "what are you doing", "where is Sena?", "why are you stretching?", "how was the movie?",
+    "did you go to the gym?", "have you talked to Sena?", "are you tired?", "is Sena swimming?", "do you like to sing?", "What's up?"
+  ])("%s", (m) => expect(isPlainQuestion(m)).toBe(true));
+
+  it.each([
+    "can you run?", "could you talk to Sena?", "will you sing?", "how about a swim?", "what about the cinema?", "why don't you dance?",
+    "do you want to dance?", "shall we cook pasta?", "are you coming to the café with me?", "what are you waiting for, go to the gym",
+    "when you are ready go to the gym", "go to the café", "are you tired? go to sleep", "convince Sena to swim", "stop"
+  ])("not: %s", (m) => expect(isPlainQuestion(m)).toBe(false));
 });

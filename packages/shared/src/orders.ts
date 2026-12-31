@@ -9,6 +9,8 @@ export type TwinCommand =
   | { type: "go"; zone: string }
   /** message = something to pass on ("tell Mom dinner is ready") */
   | { type: "talk_to"; targetName: string; message?: string }
+  /** "convince Sena to go to the cinema": walk over and try, live, line by line */
+  | { type: "persuade"; targetName: string; goal: string }
   | { type: "stay" }
   | { type: "free" }
   /** do an action from the catalogue (or a mime); target = partner for social actions */
@@ -33,6 +35,8 @@ export interface OwnerOrder {
   action?: PerformedAction | null;
   /** kind "talk_to": a message to pass on */
   message?: string | null;
+  /** kind "talk_to": what the twin wants to convince the other of (a persuasion) */
+  goal?: string | null;
   /** chosen by the twin's own AI (not an order from the player) */
   auto?: boolean;
   /** energy this activity moves toward, one point at a time after arrival (see energy.ts) */

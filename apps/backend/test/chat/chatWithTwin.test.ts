@@ -97,6 +97,46 @@ describe("chatWithTwin commands", () => {
   });
 });
 
+describe("chatWithTwin: questions and narration", () => {
+  const stretch = { name: "do_action", input: { action: "stretch" } };
+
+  it("a question never starts an action, even when the model calls one", async () => {
+    const before = await mine();
+    const out = await chatWithTwin(userId, "what are you doing now?", toolBrain({ text: "Just enjoying the sun!", toolCalls: [stretch] }), tdb.db);
+    expect(out).toMatchObject({ reply: "Just enjoying the sun!", command: null, worldChanged: false });
+    expect((await mine()).order).toEqual(before.order);
+    const gym = await chatWithTwin(userId, "did you go to the gym?", toolBrain({ text: "Not yet!", toolCalls: [] }), tdb.db);
+    expect(gym).toMatchObject({ command: null, worldChanged: false });
+  });
+
+  it("on a question the model gets no action tools, so it can't promise one", async () => {
+    const offered: string[][] = [];
+    const llm: LlmClient = {
+      generate: async () => "",
+      generateWithTools: async (_p, tools) => { offered.push(tools.map((t) => t.name)); return { text: "Hi!", toolCalls: [] }; }
+    };
+    await chatWithTwin(userId, "where is Ravi?", llm, tdb.db);
+    await chatWithTwin(userId, "can you dance?", llm, tdb.db);
+    expect(offered[0]).toEqual(["just_talk", "remember_fact"]);
+    expect(offered[1]).toContain("do_action");
+  });
+
+  it("asking for something with a question still works", async () => {
+    const out = await chatWithTwin(userId, "can you stretch?", toolBrain({ text: "Sure!", toolCalls: [stretch] }), tdb.db);
+    expect(out.command).toMatchObject({ type: "act", action: "stretch" });
+    expect(out.worldChanged).toBe(true);
+  });
+
+  it("the twin never says \"the real Memo wants me to…\"", async () => {
+    const out = await chatWithTwin(userId, "convince Ravi to drink coffee with me", toolBrain({
+      text: "The real Memo wants me to convince Ravi to drink coffee with them. I'll go persuade Ravi.",
+      toolCalls: [{ name: "persuade", input: { name: "Ravi", goal: "drink coffee with me" } }]
+    }), tdb.db);
+    expect(out.command?.type).toBe("persuade");
+    expect(out.reply).toBe("Going to find Ravi — I'll try to convince them!");
+  });
+});
+
 describe("releaseTwin", () => {
   it("clears the owner order without a chat turn", async () => {
     await chatWithTwin(userId, "stay here", toolBrain({ text: "ok", toolCalls: [] }), tdb.db);
@@ -127,6 +167,15 @@ describe("chatWithTwin actions", () => {
     expect(out.order!.action).toMatchObject({ id: "kiss_cheek", refused: true });
     const rel = await sql().unsafe(`select score from relationships where from_twin_id = '${mineId}' and to_twin_id = '${raviId}'`);
     expect(Number(rel[0].score)).toBeLessThan(0);
+  });
+
+  it("remembers an order as the twin's own doing, never as the owner's", async () => {
+    await chatWithTwin(userId, "head to the lawn", toolBrain({
+      text: "Off!", toolCalls: [{ name: "go_to", input: { place: "event_space" } }]
+    }), tdb.db);
+    const mem = await sql().unsafe(`select content from memories where twin_id = '${mineId}' and kind = 'order' order by created_at desc limit 1`);
+    expect(String(mem[0]?.content)).toMatch(/^Memo: .+\.$/);
+    expect(String(mem[0]?.content)).not.toMatch(/owner/i);
   });
 
   it("something against the rules is refused in character and changes nothing", async () => {

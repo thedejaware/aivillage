@@ -162,7 +162,13 @@ describe("buildConversePrompt: passing on a message", () => {
   it("makes the first speaker deliver the owner's message", () => {
     const p = buildConversePrompt({ a: twinA, b: twinB, scoreAtoB: 0, scoreBtoA: 0, message: "dinner is ready" });
     expect(p).toContain("dinner is ready");
-    expect(p).toMatch(/Lena .*pass(es)? on|deliver/i);
+    expect(p).toMatch(/Lena .*pass(es)? on|deliver|Lena says it/i);
+  });
+  it("the message is the first speaker's own news, never someone else's request", () => {
+    const p = buildConversePrompt({ a: twinA, b: twinB, scoreAtoB: 0, scoreBtoA: 0, message: "dinner is ready" });
+    expect(p).not.toMatch(/your owner|owner asked|owner wants|owner must|owner is in charge/i);
+    expect(p).toMatch(/never mentions anyone asking/);
+    expect(p).toContain(`Lena has something to tell ${twinB.name}: "dinner is ready". It is Lena's own news or wish`);
   });
   it("says nothing about a message when there is none", () => {
     expect(buildConversePrompt({ a: twinA, b: twinB, scoreAtoB: 0, scoreBtoA: 0 })).not.toMatch(/deliver|pass on/i);

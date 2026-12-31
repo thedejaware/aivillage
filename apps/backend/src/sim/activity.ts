@@ -1,8 +1,9 @@
 import {
-  KITCHEN_DISHES, MAX_STAMINA, applyStamina, dishLookFor, isDrinkLook, isOrderActive, kitchenEnergyPhases, kitchenSteps, liveStamina,
+  KITCHEN_DISHES, MAX_STAMINA, TIRED_BELOW, applyStamina, isMainTwin, dishLookFor, isDrinkLook, isOrderActive, kitchenEnergyPhases, kitchenSteps, liveStamina,
   placeOf, settleEnergy, staminaDelta,
   type Dish, type EnergyPhase, type OwnerOrder, type PerformedAction, type Twin
 } from "@aivillage/shared";
+import { isClaimed } from "./twinLocks.js";
 
 // --- Energy ("stamina") rules shared by owner orders, the next-step loop and runDay ---
 
@@ -102,4 +103,16 @@ export function isSettledNow(t: Twin, now: Date): boolean {
   if (!isOrderActive(t.order, now)) return false;
   const place = placeOf(t.order!.zone);
   return Boolean(place && !place.busy);
+}
+
+/**
+ * Free for a village "moment" (a talk, a persuasion, an invitation): one of the
+ * other twins, not held by a loop, not following the player's order, not asleep
+ * or swimming, and not tired.
+ */
+export function canJoinMoment(t: Twin, now: Date): boolean {
+  if (isMainTwin(t) || isClaimed(t.id)) return false;
+  if (isOrderActive(t.order, now) && !t.order!.auto) return false;
+  if (isBusyNow(t, now)) return false;
+  return staminaOf(t, now) >= TIRED_BELOW;
 }

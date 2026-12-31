@@ -9,7 +9,7 @@ describe("VillageAi", () => {
   it("has no AI before setup (and no env fallback)", async () => {
     const ai = new VillageAi(async () => null, () => null);
     expect(await ai.llm()).toBeNull();
-    expect(await ai.chattiness()).toBe("normal");
+    expect(await ai.chattiness()).toBe("calm"); // calm by default (my twin first)
   });
   it("builds the player's provider and reuses it", async () => {
     const ai = new VillageAi(async () => gemini, () => null);

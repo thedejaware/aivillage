@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ZONE_DISPLAY, ZONE_EMOJI, ZONE_TAGLINE, type ConversationView } from "@aivillage/shared";
-import { hasOlder, mergeTalks, speakerTwin, talkMeta, talkNames, talksUrl } from "../../lib/hud/talks";
+import { hasOlder, mergeTalks, speakerTwin, talkKindLabel, talkMeta, talkMomentText, talkNames, talksUrl } from "../../lib/hud/talks";
 import { C, FONT, Z, card, hex, iconButton, pill, type Tone } from "./theme";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -297,6 +297,7 @@ function TalksPanel({
               ))}
             </span>
             {t.kind === "talk" && <span style={{ ...pill("blue"), padding: "1px 6px", fontSize: 10 }}>your order</span>}
+            {talkKindLabel(t.kind) && <span style={{ ...pill("amber"), padding: "1px 6px", fontSize: 10 }}>{talkKindLabel(t.kind)}</span>}
           </div>
           <div style={{ fontSize: 11.5, color: C.muted, marginBottom: 4 }}>{talkMeta(t, now)}</div>
           {t.kind === "bigmove" ? (
@@ -320,7 +321,7 @@ function TalksPanel({
               );
             })
           )}
-          {t.moment && <div style={{ fontSize: 11.5, color: C.muted, marginTop: 4 }}>✨ {t.moment}</div>}
+          {t.moment && <div style={{ fontSize: 11.5, color: C.muted, marginTop: 4 }}>{talkMomentText(t)}</div>}
         </article>
       ))}
       {more && (

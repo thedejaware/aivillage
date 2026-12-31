@@ -4,6 +4,7 @@ import {
   type Dish, type LlmClient, type PlaceId, type Relationship, type Twin
 } from "@aivillage/shared";
 import { activityDelta, dishNamed, isTiring, randomDish, staminaAfter, staminaOf, REST_ACTION } from "../sim/activity.js";
+import { ownLifeLines } from "./identity.js";
 
 /**
  * What a twin does next after finishing an activity (O13). The AI writes a short
@@ -164,7 +165,7 @@ export function buildNextStepPrompt(twin: Twin, ctx: NextStepContext, count: num
     `You just finished: ${ctx.lastDid ?? "nothing yet — your day is starting"}.`,
     `Your energy: ${ctx.stamina}/100.${tired ? " You are TIRED: go home and sleep now." : ""}`,
     `How you feel about people:\n${rels}`,
-    ...(ctx.ownerFacts.length > 0 ? [`Your owner (the real person you are the twin of) told you:\n${ctx.ownerFacts.map((f) => `- ${f}`).join("\n")}`] : []),
+    ...ownLifeLines(ctx.ownerFacts),
     `Villagers free to join you: ${ctx.nearbyTwinNames.join(", ") || "no one"}.`,
     `Places with room right now (energy change per activity):`,
     places,

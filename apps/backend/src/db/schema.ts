@@ -108,7 +108,9 @@ export const villageSettings = pgTable("village_settings", {
   model: text("model").notNull(),
   apiKey: text("api_key"),
   baseUrl: text("base_url"),
-  chattiness: text("chattiness").notNull().default("normal"),
+  chattiness: text("chattiness").notNull().default("calm"),
+  /** 1 = saved after "calm by default" (2026-10-24); an older village is switched to calm once */
+  paceVersion: integer("pace_version").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
 });
 

@@ -1,115 +1,106 @@
 import { describe, it, expect, vi } from "vitest";
-import { pickActors, tickIntervalMs, startWorldClock } from "../../src/sim/worldClock.js";
-import type { Twin } from "@aivillage/shared";
+import type { Chattiness, LlmClient } from "@aivillage/shared";
+import { startWorldClock } from "../../src/sim/worldClock.js";
 
-const mkTwin = (id: string, energy = 0): Twin => ({
-  id,
-  ownerUserId: null,
-  name: id,
-  traits: [],
-  goals: [],
-  avatarSpriteUrl: null,
-  skills: { building: 0, coding: 0, art: 0, social: 0 },
-  reputation: 0,
-  locationZone: "plaza",
-  energy,
-  energyUpdatedAt: new Date().toISOString(),
-  isNpc: true
-});
+const T0 = new Date("2026-10-24T12:00:00Z");
+const LLM: LlmClient = { generate: async () => "" };
 
-const NOON = new Date("2026-10-17T12:00:00Z");
+/** A clock driven by hand: tick() is one 5-second step; `now` moves with it. */
+function setup(opts: { watched?: () => boolean; llm?: LlmClient | null; chattiness?: () => Chattiness } = {}) {
+  const clock = { now: T0 };
+  const runMoment = vi.fn(async (_side: string, _llm: LlmClient, _c: Chattiness) => {});
+  const wc = startWorldClock({
+    isWatched: opts.watched ?? (() => true),
+    getLlm: async () => (opts.llm === undefined ? LLM : opts.llm),
+    getChattiness: async () => (opts.chattiness ?? (() => "calm" as Chattiness))(),
+    runMoment,
+    now: () => clock.now,
+    random: () => 0, // the shortest wait: calm = 120 s
+    tickMs: 5_000,
+    autoStart: false
+  });
+  const advance = async (ms: number) => {
+    for (let t = 0; t < ms; t += 5_000) {
+      clock.now = new Date(clock.now.getTime() + 5_000);
+      await wc.tick();
+    }
+  };
+  return { wc, runMoment, advance, clock };
+}
 
-describe("pickActors (no daily cap — talk is paid by the player's own AI)", () => {
-  it("picks twins even with zero energy", () => {
-    const out = pickActors([mkTwin("a", 0), mkTwin("b", 0)], { maxActors: 1, now: NOON, random: () => 0 });
-    expect(out.length).toBe(1);
+const sides = (m: { mock: { calls: unknown[][] } }) => m.mock.calls.map((c) => c[0]);
+
+describe("startWorldClock: a moment for the others and one for my twin, every 2–5 min at calm", () => {
+  it("nothing before the first wait; then one 'others' and one 'main' moment", async () => {
+    const { wc, runMoment, advance } = setup();
+    await advance(115_000);
+    expect(runMoment).not.toHaveBeenCalled();
+    await advance(5_000);
+    expect(sides(runMoment).sort()).toEqual(["main", "others"]);
+    expect(runMoment.mock.calls[0][1]).toBe(LLM);
+    expect(runMoment.mock.calls[0][2]).toBe("calm");
+    await advance(115_000);
+    expect(runMoment).toHaveBeenCalledTimes(2); // the next ones are 120 s after the first
+    await advance(5_000);
+    expect(runMoment).toHaveBeenCalledTimes(4);
+    wc.stop();
   });
 
-  it("never exceeds maxActors", () => {
-    const twins = ["a", "b", "c", "d", "e"].map((id) => mkTwin(id));
-    expect(pickActors(twins, { maxActors: 2, now: NOON, random: Math.random }).length).toBe(2);
+  it("frozen while nobody watches: the wait does not run down", async () => {
+    let watched = false;
+    const { wc, runMoment, advance } = setup({ watched: () => watched });
+    await advance(60_000);
+    watched = true;
+    await advance(115_000);
+    expect(runMoment).not.toHaveBeenCalled();
+    await advance(5_000);
+    expect(runMoment).toHaveBeenCalledTimes(2);
+    wc.stop();
   });
 
-  it("picks different twins (no duplicates) and varies with chance", () => {
-    const twins = ["a", "b", "c"].map((id) => mkTwin(id));
-    const out = pickActors(twins, { maxActors: 3, now: NOON, random: Math.random });
-    expect(new Set(out.map((t) => t.id)).size).toBe(3);
-    expect(pickActors(twins, { maxActors: 1, now: NOON, random: () => 0.99 })[0].id).toBe("c");
+  it("no AI set up → no moments", async () => {
+    const { wc, runMoment, advance } = setup({ llm: null });
+    await advance(300_000);
+    expect(runMoment).not.toHaveBeenCalled();
+    wc.stop();
   });
 
-  it("never picks a twin that is following its owner's order", () => {
-    const ordered: Twin = {
-      ...mkTwin("ordered"),
-      order: { kind: "go", zone: "maker_space", targetName: null, label: "x", issuedAt: "2026-10-17T11:59:00Z", holdUntil: "2026-10-17T12:09:00Z" }
-    };
-    const out = pickActors([ordered, mkTwin("free")], { maxActors: 2, now: NOON, random: () => 0 });
-    expect(out.map((t) => t.id)).toEqual(["free"]);
+  it("a chattiness change applies to the next wait", async () => {
+    let c: Chattiness = "calm";
+    const { wc, runMoment, advance } = setup({ chattiness: () => c });
+    await advance(115_000);
+    c = "busy"; // the wait after the next moments: 30 s at random() = 0
+    await advance(5_000);
+    expect(runMoment).toHaveBeenCalledTimes(2);
+    await advance(30_000);
+    expect(runMoment).toHaveBeenCalledTimes(4);
+    wc.stop();
   });
 
-  it("skips twins busy at a busy place (pool, coaster…) but picks twins resting at calm places", () => {
-    const at = (id: string, zone: string, auto = true): Twin => ({
-      ...mkTwin(id),
-      order: { kind: "act", auto, zone, targetName: null, label: "x", issuedAt: "2026-10-17T11:59:00Z", holdUntil: "2026-10-17T12:04:00Z" }
+  it("a failing moment is logged, never thrown, and the clock goes on", async () => {
+    const { wc, runMoment, advance } = setup();
+    runMoment.mockRejectedValueOnce(new Error("boom"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await advance(120_000);
+    await advance(120_000);
+    expect(runMoment).toHaveBeenCalledTimes(4);
+    err.mockRestore();
+    wc.stop();
+  });
+
+  it("a failed settings read is logged, never thrown, and the self-running clock goes on", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const runMoment = vi.fn(async () => {});
+    const getLlm = vi.fn(async (): Promise<LlmClient | null> => LLM).mockRejectedValueOnce(new Error("db down"));
+    let now = T0.getTime();
+    const wc = startWorldClock({
+      isWatched: () => true, getLlm, getChattiness: async () => "calm", runMoment,
+      now: () => new Date((now += 60_000)), random: () => 0, tickMs: 1
     });
-    const twins = [at("swimmer", "pool"), at("rider", "funfair"), at("eater", "maker_space"), at("viewer", "cinema"), at("boss", "maker_space", false)];
-    const out = pickActors(twins, { maxActors: 5, now: NOON, random: () => 0 });
-    expect(out.map((t) => t.id).sort()).toEqual(["eater", "viewer"]);
-  });
-
-  it("picks the twin again once the order has expired", () => {
-    const expired: Twin = {
-      ...mkTwin("expired"),
-      order: { kind: "stay", zone: "plaza", targetName: null, label: "x", issuedAt: "2026-10-17T11:00:00Z", holdUntil: "2026-10-17T11:10:00Z" }
-    };
-    expect(pickActors([expired], { maxActors: 2, now: NOON, random: () => 0 }).map((t) => t.id)).toEqual(["expired"]);
-  });
-});
-
-describe("tickIntervalMs (chattiness)", () => {
-  it("busy talks more often than normal, normal more often than calm", () => {
-    expect(tickIntervalMs("busy")).toBeLessThan(tickIntervalMs("normal"));
-    expect(tickIntervalMs("normal")).toBeLessThan(tickIntervalMs("calm"));
-    expect(tickIntervalMs("normal")).toBe(60_000);
-  });
-});
-
-describe("startWorldClock pauses when nobody is watching", () => {
-  it("does nothing while no browser is open or no AI is set", async () => {
-    const runTick = vi.fn(async () => []);
-    const clock = startWorldClock({
-      emitFrames: () => {},
-      isWatched: () => false,
-      getLlm: async () => ({ generate: async () => "" }),
-      getChattiness: async () => "normal",
-      runTick
-    });
-    expect(await clock.tick()).toEqual([]);
-    clock.stop();
-
-    const clock2 = startWorldClock({
-      emitFrames: () => {},
-      isWatched: () => true,
-      getLlm: async () => null,
-      getChattiness: async () => "normal",
-      runTick
-    });
-    expect(await clock2.tick()).toEqual([]);
-    clock2.stop();
-    expect(runTick).not.toHaveBeenCalled();
-  });
-
-  it("runs a tick and emits its frames while watched", async () => {
-    const frame = { zones: [], twins: [], structures: [] };
-    const emitFrames = vi.fn();
-    const clock = startWorldClock({
-      emitFrames,
-      isWatched: () => true,
-      getLlm: async () => ({ generate: async () => "" }),
-      getChattiness: async () => "busy",
-      runTick: async () => [frame]
-    });
-    expect(await clock.tick()).toEqual([frame]);
-    expect(emitFrames).toHaveBeenCalledWith([frame]);
-    clock.stop();
+    await vi.waitFor(() => expect(runMoment).toHaveBeenCalled());
+    wc.stop();
+    expect(getLlm.mock.calls.length).toBeGreaterThan(1);
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
   });
 });

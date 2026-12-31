@@ -21,9 +21,9 @@ export interface AiSettingsFormProps {
 }
 
 const CHATTINESS: { id: Chattiness; label: string; text: string }[] = [
-  { id: "calm", label: "Calm", text: "Twins talk now and then. Fewest AI calls." },
-  { id: "normal", label: "Normal", text: "About one talk a minute. A good balance." },
-  { id: "busy", label: "Busy", text: "Lots of talk and drama. More AI calls on your account." }
+  { id: "calm", label: "Calm (default)", text: "A village moment every 2–5 minutes. Your twin always has its full brain. Fewest AI calls." },
+  { id: "normal", label: "Normal", text: "A moment every 1–3 minutes." },
+  { id: "busy", label: "Busy", text: "A moment every 30 seconds to 2 minutes. Most AI calls." }
 ];
 
 const OTHER = "__other__";
@@ -46,7 +46,7 @@ export default function AiSettingsForm({ onSaved, compact }: AiSettingsFormProps
   const [models, setModels] = useState<string[]>([]);
   const [modelsBusy, setModelsBusy] = useState(false);
   const [typeModel, setTypeModel] = useState(false);
-  const [chattiness, setChattiness] = useState<Chattiness>("normal");
+  const [chattiness, setChattiness] = useState<Chattiness>("calm");
 
   const [test, setTest] = useState<TestState>({ kind: "idle" });
   const [saving, setSaving] = useState(false);
@@ -81,7 +81,7 @@ export default function AiSettingsForm({ onSaved, compact }: AiSettingsFormProps
         setModel(settings?.model ?? pi?.defaultModel ?? "");
         setBaseUrl(settings?.baseUrl ?? "");
         setAdvanced(!!settings?.baseUrl && p !== "ollama");
-        setChattiness(settings?.chattiness ?? "normal");
+        setChattiness(settings?.chattiness ?? "calm");
       })
       .catch((e) => setLoadError(messageOf(e)));
   }, [loadTry]);
@@ -405,7 +405,7 @@ export default function AiSettingsForm({ onSaved, compact }: AiSettingsFormProps
         <div>
           <h3 style={{ ...sectionTitle, fontSize: 16 }}>How chatty is the village?</h3>
           <p style={{ ...helpText, marginTop: 4 }}>
-            How often twins talk to each other. Busier = more AI calls on YOUR account. Costs below are rough estimates for
+            How often a village moment happens (a talk, a persuasion, an invitation). Busier = more AI calls on YOUR account. Costs below are rough estimates for
             the model you picked, while the village is open (it pauses when you close it).
             {info?.pricingUrl && (
               <>

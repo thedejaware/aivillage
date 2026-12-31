@@ -106,3 +106,25 @@ describe("v4: the planner can choose an action", () => {
     expect(() => parseBeat('{"verb":"act","target":null,"narrative":"x"}')).toThrow();
   });
 });
+
+describe("buildPrompt: my twin is me", () => {
+  const BANNED = /your owner|owner asked|owner wants|owner must|owner is in charge/i;
+  it("reads the player's facts as the twin's own life", () => {
+    const p = buildPrompt(twin(), { nearbyTwinNames: ["Lena"], recentMemories: [], ownerFacts: ["Owner has a dog"] });
+    expect(p).not.toMatch(BANNED);
+    expect(p).toContain("About your own life");
+    expect(p).toContain("- Owner has a dog");
+    expect(p).toContain("Let your own life drive your gossip, plans and choices.");
+    expect(p).toContain("It is a big step, so use it when it truly matters.");
+  });
+  it("says nothing about its own life when there are no facts", () => {
+    const p = buildPrompt(twin(), { nearbyTwinNames: [], recentMemories: [] });
+    expect(p).not.toMatch(BANNED);
+    expect(p).not.toContain("About your own life");
+  });
+  it("nudges a big move only when asked to", () => {
+    const nudge = /Something big is brewing: if a big move truly fits how you feel about someone, choose "bigmove" now\./;
+    expect(buildPrompt(twin(), { nearbyTwinNames: [], recentMemories: [], nudgeBigMove: true })).toMatch(nudge);
+    expect(buildPrompt(twin(), { nearbyTwinNames: [], recentMemories: [] })).not.toMatch(nudge);
+  });
+});

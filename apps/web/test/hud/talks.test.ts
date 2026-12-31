@@ -8,7 +8,9 @@ import {
   talkNames,
   talkPlace,
   talksUrl,
-  talkMeta
+  talkMeta,
+  talkKindLabel,
+  talkMomentText
 } from "../../lib/hud/talks";
 
 const KWAME = { id: "t1", name: "Kwame", colorHex: 0xff0000 };
@@ -128,5 +130,29 @@ describe("speakerTwin", () => {
 
   it("is null for a speaker who is not in the talk", () => {
     expect(speakerTwin(talk("a", "2026-10-19T10:00:00Z"), "Narrator")).toBeNull();
+  });
+});
+
+describe("talkKindLabel", () => {
+  it("labels persuasions and invitations", () => {
+    expect(talkKindLabel("persuade")).toBe("🗣️ Persuasion");
+    expect(talkKindLabel("invite")).toBe("💌 Invitation");
+  });
+  it("has no label for the other kinds", () => {
+    expect(talkKindLabel("chat")).toBeNull();
+    expect(talkKindLabel("bigmove")).toBeNull();
+  });
+});
+
+describe("talkMomentText", () => {
+  it("shows a persuasion's outcome line as it is", () => {
+    expect(talkMomentText(talk("a", "2026-10-19T10:00:00Z", { kind: "persuade", moment: "✅ Sena said yes" }))).toBe("✅ Sena said yes");
+    expect(talkMomentText(talk("a", "2026-10-19T10:00:00Z", { kind: "invite", moment: "❌ Kai said no" }))).toBe("❌ Kai said no");
+  });
+  it("marks other moments with ✨", () => {
+    expect(talkMomentText(talk("a", "2026-10-19T10:00:00Z", { moment: "They became friends" }))).toBe("✨ They became friends");
+  });
+  it("is null without a moment", () => {
+    expect(talkMomentText(talk("a", "2026-10-19T10:00:00Z"))).toBeNull();
   });
 });

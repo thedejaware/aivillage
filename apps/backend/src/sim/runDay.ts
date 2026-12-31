@@ -36,6 +36,8 @@ export interface RunDayOptions {
    * fresh budget for this run. The world clock refills it once per UTC day.
    */
   useStoredEnergy?: boolean;
+  /** A big-move moment: nudge the beat toward a big dramatic step. */
+  nudgeBigMove?: boolean;
   /** Optional DB override — used by integration tests to inject a testcontainer DB. */
   db?: DB;
 }
@@ -213,7 +215,8 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
               nearbyTwinNames: allNames.filter((n) => n !== w.twin.name && !isBusyName(n)).slice(0, 5),
               recentMemories: [...w.recent].slice(-3).reverse(),
               relationships: relations,
-              ownerFacts: w.ownerFacts
+              ownerFacts: w.ownerFacts,
+              nudgeBigMove: opts.nudgeBigMove
             },
             llm
           );
@@ -365,7 +368,8 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
             payload: { move: beatResult.kind, targetName: targetTwin.name }
           });
           const line = `${w.twin.name} wants to ${beatResult.kind === "confess" ? "open up to" : beatResult.kind} ${targetTwin.name} — and asks you first.`;
-          w.recent.push(remember(w.twin.id, "note", line, 2));
+          // the twin's own memory is its own thought; only the caption asks the player
+          w.recent.push(remember(w.twin.id, "note", `${w.twin.name} is thinking about whether to ${beatResult.kind} ${targetTwin.name}.`, 2));
           says[w.twin.id] = line;
         }
       } else if (beatResult.verb === "act" && beatResult.action && !orderZone(w.twin)) {

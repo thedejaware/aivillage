@@ -16,6 +16,8 @@ interface Msg {
   /** "event" = something the twin DID (walked off, arrived) */
   role: "owner" | "twin" | "event";
   content: string;
+  /** an owner line sent as a whisper during a live talk */
+  whisper?: boolean;
 }
 
 type Order = WorldTwinView["order"];
@@ -32,7 +34,8 @@ export default function TwinChat({
   userId,
   twinName,
   order,
-  event
+  event,
+  whisperTo = null
 }: {
   userId: string;
   twinName: string | null;
@@ -40,6 +43,8 @@ export default function TwinChat({
   order: Order;
   /** a world event about this twin to log in the chat (e.g. it arrived) */
   event: { id: string; text: string } | null;
+  /** my twin is in a live persuasion: the box whispers to it (its name), else null */
+  whisperTo?: string | null;
 }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
@@ -85,7 +90,7 @@ export default function TwinChat({
     const text = input.trim();
     if (!text || thinking) return;
     setInput("");
-    setMessages((m) => [...m, { id: `local-${Date.now()}`, role: "owner", content: text }]);
+    setMessages((m) => [...m, { id: `local-${Date.now()}`, role: "owner", content: text, whisper: !!whisperTo }]);
     setThinking(true);
     try {
       const r = await fetch(`${API}/api/chat`, {
@@ -111,9 +116,10 @@ export default function TwinChat({
     } finally {
       setThinking(false);
     }
-  }, [input, thinking, userId]);
+  }, [input, thinking, userId, whisperTo]);
 
   const name = twinName ?? "your twin";
+  const placeholder = whisperTo ? `Whisper to ${whisperTo}…` : `Message ${name}…`;
 
   return (
     <div
@@ -200,7 +206,7 @@ export default function TwinChat({
                   whiteSpace: "pre-wrap"
                 }}
               >
-                {m.content}
+                {m.whisper ? `🤫 ${m.content}` : m.content}
               </div>
             ))}
             {thinking && (
@@ -215,8 +221,8 @@ export default function TwinChat({
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") void send(); }}
-              placeholder={`Message ${name}…`}
-              aria-label={`Message ${name}`}
+              placeholder={placeholder}
+              aria-label={placeholder.slice(0, -1)}
               style={{
                 flex: 1, minWidth: 0, boxSizing: "border-box", padding: "9px 12px",
                 background: "#fff", border: "1px solid rgba(20,40,80,0.14)", borderRadius: 999,

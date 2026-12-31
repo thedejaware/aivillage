@@ -12,19 +12,9 @@ export interface Caption {
   text: string;
 }
 
-/** Milliseconds per character (≈ 12 characters a second). */
-export const CAPTION_MS_PER_CHAR = 83;
-/** Time to notice a new line before reading it. */
-export const CAPTION_NOTICE_MS = 1500;
-export const CAPTION_MIN_MS = 3000;
-export const CAPTION_MAX_MS = 15000;
+export { CAPTION_MS_PER_CHAR, CAPTION_NOTICE_MS, CAPTION_MIN_MS, CAPTION_MAX_MS, captionMs } from "@aivillage/shared";
 /** Lines waiting to be shown; beyond this the oldest are skipped (the Talks tab keeps them all). */
 export const CAPTION_QUEUE_MAX = 8;
-
-/** How long a caption stays on screen. */
-export function captionMs(text: string): number {
-  return Math.min(CAPTION_MAX_MS, Math.max(CAPTION_MIN_MS, CAPTION_NOTICE_MS + text.length * CAPTION_MS_PER_CHAR));
-}
 
 /** Add new lines to the waiting queue; a new conversation waits instead of cutting the current one. */
 export function enqueueCaptions(queue: Caption[], lines: Caption[]): Caption[] {

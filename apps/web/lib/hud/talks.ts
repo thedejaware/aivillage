@@ -58,3 +58,16 @@ export function talkMeta(talk: ConversationView, now: number = Date.now()): stri
 export function speakerTwin(talk: ConversationView, speaker: string): ConversationView["twins"][number] | null {
   return talk.twins.find((t) => t.name === speaker) ?? null;
 }
+
+/** A small label for the special kinds of talk, or null. */
+export function talkKindLabel(kind: ConversationView["kind"]): string | null {
+  if (kind === "persuade") return "🗣️ Persuasion";
+  if (kind === "invite") return "💌 Invitation";
+  return null;
+}
+
+/** The line under a talk: a persuasion's outcome as it is ("✅ Sena said yes"), anything else with ✨. */
+export function talkMomentText(talk: ConversationView): string | null {
+  if (!talk.moment) return null;
+  return talk.kind === "persuade" || talk.kind === "invite" ? talk.moment : `✨ ${talk.moment}`;
+}

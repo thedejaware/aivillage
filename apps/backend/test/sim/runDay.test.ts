@@ -504,6 +504,24 @@ describe("runDay: saved conversations", () => {
     }
   }, 60_000);
 
+  it("an owned twin's big move waits for a decision and is remembered as its own thought", async () => {
+    const { tdb, idA } = await makeDb(["OwnA", "OwnB"]);
+    try {
+      // @ts-expect-error drizzle exposes raw client via session.client
+      const client = tdb.db.session.client as { unsafe: (q: string) => Promise<Record<string, unknown>[]> };
+      const [u] = await client.unsafe(`insert into users (email) values ('own@x.com') returning id`);
+      await client.unsafe(`update twins set owner_user_id = '${u.id}', is_npc = false where id = '${idA}'`);
+      const llm = new CannedLlmClient([mkBigmove("OwnA", "OwnB"), mkScheme("OwnB")]);
+      const { frames } = await runDay(llm, { beats: 1, db: tdb.db });
+      const mem = await client.unsafe(`select content from memories where twin_id = '${idA}' and kind = 'note'`);
+      expect(mem.map((m) => m.content)).toContain("OwnA is thinking about whether to confront OwnB.");
+      // the caption the player reads still asks them
+      expect(JSON.stringify(frames)).toContain("asks you first");
+    } finally {
+      await tdb.stop();
+    }
+  }, 60_000);
+
   it("a failing conversation store never breaks the day", async () => {
     const { tdb } = await makeDb(["SafeA", "SafeB"]);
     try {
@@ -512,6 +530,22 @@ describe("runDay: saved conversations", () => {
       const llm = new CannedLlmClient([mkChat("SafeA", "SafeB"), mkScheme("SafeB"), mkConvo("SafeA", "SafeB")]);
       const { frames } = await runDay(llm, { beats: 1, db: tdb.db });
       expect(frames.length).toBe(1);
+    } finally {
+      await tdb.stop();
+    }
+  }, 60_000);
+});
+
+describe("runDay: a big-move moment (my twin first)", () => {
+  it("nudgeBigMove reaches the beat prompt; without it the prompt has no nudge", async () => {
+    const { tdb, idA } = await makeDb(["NudgeA", "NudgeB"]);
+    try {
+      const prompts: string[] = [];
+      const llm: LlmClient = { generate: async (p: string) => { prompts.push(p); return mkScheme("NudgeA"); } };
+      await runDay(llm, { beats: 1, onlyTwinIds: [idA], nudgeBigMove: true, db: tdb.db });
+      expect(prompts[0]).toMatch(/Something big is brewing/);
+      await runDay(llm, { beats: 1, onlyTwinIds: [idA], db: tdb.db });
+      expect(prompts[1]).not.toMatch(/Something big is brewing/);
     } finally {
       await tdb.stop();
     }

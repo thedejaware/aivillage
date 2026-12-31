@@ -1,114 +1,95 @@
-import { CHATTINESS_PACE, isOrderActive, placeOf, type Chattiness, type LlmClient, type Twin, type WorldState } from "@aivillage/shared";
-import type { DB } from "../db/client.js";
-import { getDb } from "../db/appDb.js";
-import { DrizzleTwinRepository } from "../db/twinRepository.js";
-import { runDay } from "./runDay.js";
-import { claimTwins, isClaimed, releaseTwins } from "./twinLocks.js";
+import { momentDelayMs, type Chattiness, type LlmClient } from "@aivillage/shared";
 
 /**
- * v4: the village lives while the player watches — and pauses when the app is
- * closed (nothing runs in the background, nobody's AI key is spent offline).
- * There is no daily cap: every tick a couple of twins take one AI beat, paced by
- * the player's "chattiness" setting, paid by the player's own AI.
+ * "My twin first": the village lives while the player watches — and pauses when
+ * the app is closed (nothing runs in the background, nobody's AI key is spent
+ * offline). Two timers run side by side: a "moment" among the other twins (a
+ * talk, a persuasion, an invitation to the player's twin, a big move) and one
+ * the player's own twin starts by itself. Each waits a random 2–5 minutes at
+ * calm (shorter when busier), and the wait does not run down while nobody watches.
  */
 
-/** How often a tick happens. */
-export function tickIntervalMs(chattiness: Chattiness): number {
-  return CHATTINESS_PACE[chattiness].tickMs;
-}
-
-/**
- * Pick which twins act this tick. Pure & testable. Twins following their
- * owner's order are never picked, nor twins busy at a busy place (swimming,
- * riding, asleep…); a twin doing something calm (café, cinema, lawn…) can be —
- * its scene happens right where it is.
- */
-export function pickActors(twins: Twin[], opts: { maxActors: number; now: Date; random: () => number }): Twin[] {
-  const pool = twins.filter((t) => {
-    if (!isOrderActive(t.order, opts.now)) return true;
-    if (!t.order!.auto) return false;
-    return !placeOf(t.order!.zone)?.busy;
-  });
-  const chosen: Twin[] = [];
-  while (pool.length > 0 && chosen.length < opts.maxActors) {
-    chosen.push(pool.splice(Math.floor(opts.random() * pool.length), 1)[0]);
-  }
-  return chosen;
-}
+export type MomentSide = "others" | "main";
 
 export interface WorldClockOptions {
-  emitFrames: (frames: WorldState[]) => void;
   /** is any browser showing the village right now? */
   isWatched: () => boolean;
   /** the player's AI, or null when none is set up yet */
   getLlm: () => Promise<LlmClient | null>;
   getChattiness: () => Promise<Chattiness>;
-  db?: DB;
+  /** start one moment (it may send twins walking; the talk itself starts on arrival) */
+  runMoment: (side: MomentSide, llm: LlmClient, chattiness: Chattiness) => Promise<void>;
   now?: () => Date;
   random?: () => number;
-  /** injectable for tests: one tick of village life */
-  runTick?: (llm: LlmClient, chattiness: Chattiness) => Promise<WorldState[]>;
+  /** how often the clock looks (no AI unless a moment is due) */
+  tickMs?: number;
+  /** false in tests: they call tick() by hand */
+  autoStart?: boolean;
 }
 
 export interface WorldClock {
   stop(): void;
-  /** Run one tick immediately (also used by tests). */
-  tick(): Promise<WorldState[]>;
+  /** One look now (also used by tests). */
+  tick(): Promise<void>;
 }
+
+const SIDES: MomentSide[] = ["others", "main"];
 
 export function startWorldClock(opts: WorldClockOptions): WorldClock {
   const now = opts.now ?? (() => new Date());
   const random = opts.random ?? Math.random;
-  /** a couple of twins take one AI beat each */
-  const defaultRunTick = async (llm: LlmClient, chattiness: Chattiness): Promise<WorldState[]> => {
-    const db = opts.db ?? getDb();
-    const free = (await new DrizzleTwinRepository(db).listAll()).filter((t) => !isClaimed(t.id));
-    const actors = pickActors(free, { maxActors: CHATTINESS_PACE[chattiness].actors, now: now(), random });
-    if (actors.length === 0) return [];
-    // the next-step loop leaves these twins alone while their beat is being decided
-    const ids = actors.map((a) => a.id);
-    claimTwins(ids);
-    try {
-      return (await runDay(llm, { onlyTwinIds: ids, beats: 1, db })).frames;
-    } finally {
-      releaseTwins(ids);
-    }
-  };
-  const runTick = opts.runTick ?? defaultRunTick;
+  const tickMs = opts.tickMs ?? 5_000;
+  const startedAt = now().getTime();
+  /** when each side's next moment is due (set on the first look, from the start time) */
+  const due: Record<MomentSide, number | null> = { others: null, main: null };
   let running = false;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const tick = async (): Promise<WorldState[]> => {
-    if (running || !opts.isWatched()) return []; // paused: nobody is watching
+  const nextWait = async (): Promise<number> => {
+    try {
+      return momentDelayMs(await opts.getChattiness(), random);
+    } catch {
+      return momentDelayMs("calm", random);
+    }
+  };
+
+  const tick = async (): Promise<void> => {
+    if (running) return;
     running = true;
     try {
+      for (const side of SIDES) if (due[side] === null) due[side] = startedAt + (await nextWait());
+      if (!opts.isWatched()) {
+        // paused: the waits stand still
+        for (const side of SIDES) due[side]! += tickMs;
+        return;
+      }
       const llm = await opts.getLlm();
-      if (!llm) return []; // no AI set up yet
-      const frames = await runTick(llm, await opts.getChattiness());
-      if (frames.length > 0) opts.emitFrames(frames);
-      return frames;
+      if (!llm) return; // no AI set up yet
+      const t = now().getTime();
+      for (const side of SIDES) {
+        if (t < due[side]!) continue;
+        try {
+          await opts.runMoment(side, llm, await opts.getChattiness());
+        } catch (e) {
+          console.error(`village moment (${side}) failed:`, e);
+        }
+        due[side] = now().getTime() + (await nextWait());
+      }
     } catch (e) {
+      // e.g. the settings could not be read: the next look tries again
       console.error("world clock tick failed:", e);
-      return [];
     } finally {
       running = false;
     }
   };
 
-  // self-scheduling loop so a chattiness change applies from the next tick
   const loop = async () => {
     if (stopped) return;
     await tick();
-    let wait = 60_000;
-    try {
-      wait = tickIntervalMs(await opts.getChattiness());
-    } catch {
-      /* keep the default */
-    }
-    if (!stopped) timer = setTimeout(() => void loop(), wait);
+    if (!stopped) timer = setTimeout(() => void loop(), tickMs);
   };
-  timer = setTimeout(() => void loop(), 5_000);
+  if (opts.autoStart !== false) timer = setTimeout(() => void loop(), tickMs);
 
   return {
     stop: () => {

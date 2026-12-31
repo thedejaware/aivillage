@@ -76,13 +76,14 @@ The village pauses when you close the app. When you open it again, every twin is
 
 **Energy.** Every twin has energy from 0 to 100 (see it in the twin's card). Activities use it; resting gives it back. Energy changes only once the twin gets there, one point at a time (the bar fills while you watch): sleeping at the house gives +1 every 4 seconds, other rest (a coffee, a book, the lawn) only +1 every 15 seconds, and tiring activities take −1 every 6 seconds. A twin sent home sleeps until its energy is full. The library and the kitchen have their own speeds (see the table). Below 20 a twin is tired: it goes home to sleep. If you tell a tired twin to do something tiring — cooking too, since cooking costs energy before the meal gives it back — it answers "I'm tired, let me rest first."
 
-**Talk to your twin.** Your main twin is you in the village. Chat with it at the bottom left. It remembers what you tell it, and it does what you ask, if it can:
+**Talk to your twin.** Your main twin is you in the village. Chat with it at the bottom left. It remembers what you tell it, and it does what you ask, if it can. To the other twins, what you ask is its own wish: it never says "my owner wants…".
 
 | You type | Your twin… |
 |---|---|
 | `go to the café` | walks to the café and sits down |
 | `talk to Sena` | walks to Sena and starts a conversation |
 | `tell Sena dinner is ready` | walks to Sena and passes the message on |
+| `convince Sena to go to the cinema`, `go talk to Ravi and persuade him to forgive Omar`, `ask Sena to cook pasta with me` | walks over and tries to convince them, live (see below) |
 | `jump`, `dance`, `wave`, `take a nap` | does it |
 | `wash your hands`, `drink coffee`, `read a book` | walks to the right place and does it |
 | `go swimming`, `work out`, `ride a bike`, `watch a movie`, `ride the rollercoaster`, `pick vegetables`, `make juice`, `go to sleep` | goes there and does it |
@@ -100,7 +101,11 @@ The village pauses when you close the app. When you open it again, every twin is
 - Twins can't fly, teleport or leave the island.
 - Touching (hug, cheek kiss) needs consent. A twin who doesn't like yours enough says no.
 
-**Watch the village live its life.** While the app is open, the AI plans each twin's next few activities (a short to-do list: where to go, with whom, what to do), using their personality, friendships and energy. Twins become friends or rivals, and big moments show as captions. Before your twin makes a big dramatic move, it asks you first.
+**Live persuasion.** When your twin tries to convince someone, you watch the talk line by line on the caption bar. The other twin answers from who they are: their personality, how they feel about your twin, their energy, and what they are doing. They may say yes, say no, ask questions ("Which movie? Who else is coming?"), agree with a condition ("after I finish my pasta"), or say "maybe later". A talk takes from about 30 seconds to 3 minutes. While it runs, the chat box says **Whisper to <your twin>…**: type a hint ("tell her Ravi is coming too") and your twin uses it in its next line. A real order ("go to the gym") ends the talk. If the answer is yes, they go and do it together. It can also be about feelings ("convince Sena to forgive Ravi"). Every talk is saved in the **Talks** tab with how it ended.
+
+**Invitations.** Other twins invite yours: a card shows above the chat, for example *"Sena and Ravi are going to the cinema. Join?"* Answer **Yes**, **No**, or in your own words ("first the library all together, then the cinema"); your own words become a live talk with them. If you don't answer within 90 seconds, your twin decides by itself. Either way, feelings change. You get at most one card every 3 minutes, and none while your twin sleeps or follows your order. Sometimes a twin comes to convince yours of something; you decide with the same card.
+
+**Watch the village live its life.** Your twin gets the full AI: it plans its own day and, every few minutes, starts something by itself (a talk, a persuasion). The other twins plan their day with simple rules (no AI) and get AI "moments" every few minutes: two of them talk, one tries to convince another, someone invites your twin, or a big dramatic move. Twins become friends or rivals, and big moments show as captions. Before your twin makes a big dramatic move, it asks you first.
 
 **Main twin and villagers**
 
@@ -128,13 +133,13 @@ AiVillage does not include an AI. You connect your own, on the **Settings** page
 
 **Your key stays on your computer.** It is saved in the village database on your machine. It is never sent to us.
 
-**You pay your provider.** Every time a twin thinks or talks, the app makes an AI call on your account. The **chattiness** setting decides how often twins act. Twins also ask their AI what to do next: one call plans their next 3 activities. Settings shows an estimate for the model you picked. With Claude Haiku 5.5 it is roughly:
+**You pay your provider.** Every time a twin thinks or talks, the app makes an AI call on your account. The AI is spent where you look: your own twin. The **chattiness** setting decides how often a village "moment" happens: **calm** (the default) every 2–5 minutes, **normal** every 1–3 minutes, **busy** every 30 seconds to 2 minutes. Settings shows an estimate for the model you picked. With Claude Haiku 5.5 it is roughly:
 
-| Chattiness | AI calls per hour | Cost per hour (Claude Haiku 5.5) |
-|---|---|---|
-| Calm | about 125 | about $0.04 |
-| Normal | about 260 | about $0.08 |
-| Busy | about 440 | about $0.13 |
+| Chattiness | AI calls per hour | Cost per hour (Claude Haiku 5.5) | 4 hours a day for a month |
+|---|---|---|---|
+| Calm (default) | about 61 | about $0.02 | about $2 |
+| Normal | about 101 | about $0.03 | about $3.60 |
+| Busy | about 157 | about $0.05 | about $5.60 |
 
 These are estimates, for while the village is open. Nothing runs when the app is closed. The village also pauses by itself when its tab is hidden for a minute, or when nobody touches it for 10 minutes; click to continue. Set a spending limit in your provider's dashboard to be safe.
 
@@ -145,9 +150,11 @@ Every AI call goes to the model you chose, on your key. These are all of them:
 | When | What the AI does | How often |
 |---|---|---|
 | You chat with your twin | Writes your twin's reply, and notes new facts about you to remember | 1 call per message you send |
-| The village lives | Twins talk to each other and decide on big moves | Set by chattiness; only while the village is open |
-| A twin finishes its to-do list | Plans the twin's next 3 activities | 1 call per 3 activities; only while the village is open |
-| You send your twin to talk to someone | Writes that conversation when your twin arrives | 1 call per order |
+| A village moment (the other twins) | A talk between two twins, a persuasion (2–4 lines per call), or a big move | One moment every 2–5 min at calm; only while the village is open |
+| Your twin starts something itself | A talk or a persuasion it starts, or a turn that may lead to a big move | Every 2–5 min at calm; only while the village is open |
+| Your twin finishes its to-do list | Plans your twin's next 3 activities (other twins use rules, no AI) | 1 call per 3 activities; only while the village is open |
+| You send your twin to talk to or convince someone | Writes that conversation; a persuasion takes 1–5 small calls | Per order |
+| An invitation you don't answer | Your twin decides by itself | 1 call, after 90 seconds |
 | You approve a big move | Plays out that move | 1 call |
 | Settings → random villagers | Invents new twins (name, personality) | 1 call per click |
 | Settings → test connection | A tiny check that your key works | 1 call per test |

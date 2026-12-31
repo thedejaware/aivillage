@@ -5,7 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { io, type Socket } from "socket.io-client";
 import { ZONE_DISPLAY, orderStatus, TIRED_BELOW, MAX_STAMINA } from "@aivillage/shared";
-import type { WorldState, WorldTwinView, Twin, Memory, Approval, TwinDetail, VillageInfo } from "@aivillage/shared";
+import type {
+  WorldState, WorldTwinView, Twin, Memory, Approval, TwinDetail, VillageInfo,
+  InvitationView, TalkLinesEvent, TalkStateEvent
+} from "@aivillage/shared";
 import { zoneOfTile } from "../lib/village/layout";
 import { shouldPause } from "../lib/village/presence";
 import { TopBar } from "../components/hud/TopBar";
@@ -13,6 +16,7 @@ import { Inspector } from "../components/hud/Inspector";
 import { VillagerList, type VillagerRow } from "../components/hud/VillagerList";
 import { OrderTracker } from "../components/hud/OrderTracker";
 import { ApprovalCard } from "../components/hud/ApprovalCard";
+import { InvitationCard, type InvitationAnswer } from "../components/hud/InvitationCard";
 import { CaptionBar } from "../components/hud/CaptionBar";
 import { captionMs, enqueueCaptions, type Caption } from "../lib/hud/captions";
 import { C, Z, card } from "../components/hud/theme";
@@ -74,6 +78,10 @@ export default function Page() {
   const [captionQueue, setCaptionQueue] = useState<Caption[]>([]);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [chatEvent, setChatEvent] = useState<{ id: string; text: string } | null>(null);
+  // ---- live talks: the one invitation card + my twin's running persuasion (whisper mode) ----
+  const [invitation, setInvitation] = useState<InvitationView | null>(null);
+  const [myTalk, setMyTalk] = useState<TalkStateEvent | null>(null);
+  const myTwinIdRef = useRef<string | null>(null);
   // ---- selection + inspector ----
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [talksVersion, setTalksVersion] = useState(0);
@@ -88,6 +96,8 @@ export default function Page() {
   const arrivedKeyRef = useRef("");
   const [talkingKey, setTalkingKey] = useState("");
   const [issued, setIssued] = useState<{ key: string; at: number }>({ key: "", at: 0 });
+
+  myTwinIdRef.current = myTwinId;
 
   const playGen = useRef(0);
   const stateRef = useRef<WorldState | null>(null);
@@ -225,11 +235,61 @@ export default function Page() {
     return () => clearTimeout(h);
   }, [caption]);
 
+  /** The open card (if any) — on start and after every (re)connect, since pushes were missed meanwhile. */
+  const loadInvitation = useCallback(async () => {
+    try {
+      const r = await fetch(`${API}/api/invitation`);
+      if (r.ok) setInvitation((await r.json()) as InvitationView | null);
+    } catch {
+      /* the next "invitation" push brings it */
+    }
+  }, []);
+
+  const answerInvitation = async (id: string, a: InvitationAnswer) => {
+    try {
+      await fetch(`${API}/api/invitations/${encodeURIComponent(id)}/answer`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(a)
+      });
+    } catch {
+      /* the card stays; the twin decides by itself in time */
+    }
+  };
+
   useEffect(() => {
     const socket = io(API, { transports: ["websocket", "polling"] });
     socketRef.current = socket;
-    socket.on("connect", () => setLive(true));
-    socket.on("disconnect", () => setLive(false));
+    socket.on("connect", () => {
+      setLive(true);
+      void loadInvitation();
+    });
+    socket.on("disconnect", () => {
+      setLive(false);
+      setMyTalk(null); // a talk can't go on while nobody watches; the server ends it
+    });
+    socket.on("invitation", (inv: InvitationView | null) => setInvitation(inv));
+    // a live talk: EVERY line goes on the caption bar, in the speaker's colour
+    socket.on("talk_lines", ({ lines }: TalkLinesEvent) => {
+      if (!lines?.length) return;
+      const twins = stateRef.current?.twins ?? [];
+      setCaptionQueue((q) =>
+        enqueueCaptions(
+          q,
+          lines.map((l) => {
+            const t = twins.find((x) => x.id === l.twinId);
+            return { twinId: l.twinId, name: l.name, color: t ? hexColor(t.colorHex) : C.text, text: l.text };
+          })
+        )
+      );
+    });
+    socket.on("talk_state", (e: TalkStateEvent) => {
+      const me = myTwinIdRef.current;
+      if (me && e.twinIds.includes(me)) {
+        setMyTalk((cur) => (e.ended ? (cur?.talkId === e.talkId ? null : cur) : e));
+      }
+      if (e.ended) setTalksVersion((v) => v + 1); // the finished talk is now in the Talks tab
+    });
     socket.on("world", (w: WorldState) => {
       absorbOrders(w);
       setState(withLiveOrders(w));
@@ -244,7 +304,7 @@ export default function Page() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [playEpisode]);
+  }, [playEpisode, loadInvitation]);
 
   /**
    * Auto-pause: while any browser is connected the server keeps the village —
@@ -438,15 +498,18 @@ export default function Page() {
       )}
 
 
-      {/* ---- needs your decision (owner-gated big moves) ---- */}
-      {panel && panel.approvals.length > 0 && (
+      {/* ---- needs your decision: the invitation card + owner-gated big moves ---- */}
+      {(invitation || (panel && panel.approvals.length > 0)) && (
         <div
           style={{
             position: "fixed", top: 80, left: "50%", transform: "translateX(-50%)", zIndex: Z.card + 2,
             width: "min(420px, calc(100vw - 32px))", display: "flex", flexDirection: "column", gap: 8
           }}
         >
-          {panel.approvals.map((a) => (
+          {invitation && (
+            <InvitationCard invitation={invitation} onAnswer={(a) => answerInvitation(invitation.id, a)} />
+          )}
+          {panel?.approvals.map((a) => (
             <ApprovalCard key={a.id} text={approvalText(a)} onApprove={() => resolveApproval(a.id, true)} onDecline={() => resolveApproval(a.id, false)} />
           ))}
         </div>
@@ -469,7 +532,15 @@ export default function Page() {
       )}
 
       {/* ---- TALK: chat with your twin (v3 core loop) ---- */}
-      {userId && <TwinChat userId={userId} twinName={panel?.twin?.name ?? null} order={myOrder} event={chatEvent} />}
+      {userId && (
+        <TwinChat
+          userId={userId}
+          twinName={panel?.twin?.name ?? null}
+          order={myOrder}
+          event={chatEvent}
+          whisperTo={myTalk ? (myView?.name ?? panel?.twin?.name ?? "your twin") : null}
+        />
+      )}
 
       {/* ---- bottom centre: reality-show captions + my twin's order progress ---- */}
       <div

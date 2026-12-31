@@ -1,10 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq, lt } from "drizzle-orm";
 import type { Chattiness, VillageSettings } from "@aivillage/shared";
 import type { DB } from "./client.js";
 import { villageSettings } from "./schema.js";
 
 const ROW_ID = "local";
 const CHATTINESS: Chattiness[] = ["calm", "normal", "busy"];
+/** Settings saved after "calm by default" carry this. */
+const PACE_VERSION = 1;
 
 /** The village's AI choice + chattiness (single row). */
 export class DrizzleSettingsRepository {
@@ -18,13 +20,27 @@ export class DrizzleSettingsRepository {
       model: r.model,
       apiKey: r.apiKey,
       baseUrl: r.baseUrl,
-      chattiness: CHATTINESS.includes(r.chattiness as Chattiness) ? (r.chattiness as Chattiness) : "normal"
+      chattiness: CHATTINESS.includes(r.chattiness as Chattiness) ? (r.chattiness as Chattiness) : "calm"
     };
   }
 
   async save(s: VillageSettings): Promise<void> {
-    const row = { id: ROW_ID, ...s, updatedAt: new Date() };
+    // any choice saved from now on is the player's own: never switched again
+    const row = { id: ROW_ID, ...s, paceVersion: PACE_VERSION, updatedAt: new Date() };
     await this.db.insert(villageSettings).values(row).onConflictDoUpdate({ target: villageSettings.id, set: row });
+  }
+
+  /**
+   * "My twin first": a village set up before calm became the default is
+   * switched to calm, once. Returns true when it switched.
+   */
+  async ensureCalmOnce(): Promise<boolean> {
+    const done = await this.db
+      .update(villageSettings)
+      .set({ chattiness: "calm", paceVersion: PACE_VERSION })
+      .where(and(eq(villageSettings.id, ROW_ID), lt(villageSettings.paceVersion, PACE_VERSION)))
+      .returning({ id: villageSettings.id });
+    return done.length > 0;
   }
 }
 

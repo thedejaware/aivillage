@@ -3,12 +3,18 @@ import http from "node:http";
 import express, { type Response } from "express";
 import cors from "cors";
 import { Server as IOServer } from "socket.io";
-import type { VillageSettings } from "@aivillage/shared";
+import { MAIN_MIX, MOMENT_MIX, isMainTwin, outcomeLine, pickWeighted, type InvitationView, type LlmClient, type VillageSettings } from "@aivillage/shared";
 import { runDay } from "../sim/runDay.js";
 import { startWorldClock } from "../sim/worldClock.js";
 import { startNextStepLoop } from "../sim/nextStepLoop.js";
 import { chatWithTwin, chatHistory, releaseTwin } from "../chat/twinChat.js";
-import { talkOnArrival, TalkScheduler } from "../sim/orderedTalk.js";
+import { talkOnArrival, TalkScheduler, type PendingTalk } from "../sim/orderedTalk.js";
+import { TalkRegistry } from "../sim/talkRegistry.js";
+import { runPersuasion } from "../sim/persuasion.js";
+import { InvitationBox, applyInvitationAnswer, mainCanBeInvited, startInvitation } from "../sim/invitations.js";
+import { endWalk, runMainMoment, runOthersMoment, sendToTalk, type MomentDeps } from "../sim/moments.js";
+import { claimTwins, releaseTwins } from "../sim/twinLocks.js";
+import { whisperToTwin } from "../chat/whisper.js";
 import { arrive } from "../sim/arrival.js";
 import { DrizzleTwinRepository } from "../db/twinRepository.js";
 import { DrizzleSettingsRepository, maskKey } from "../db/settingsRepository.js";
@@ -45,6 +51,27 @@ io.on("connection", async (socket) => {
 });
 
 const emitWorld = async () => io.emit("world", await buildWorldState());
+/** is any browser showing the village right now? No AI work otherwise. */
+const isWatched = () => io.engine.clientsCount > 0;
+
+// ---- live talks (persuasions) and the invitation card ----
+const registry = new TalkRegistry();
+const inTalk = (twinId: string) => registry.activeFor(twinId) !== null;
+/** One card at a time above the chat, pushed live; a decided card changed the world. */
+const box = new InvitationBox((v) => {
+  io.emit("invitation", v);
+  if (!v?.decided) return;
+  // my twin joins: whatever talk it was walking to (or in) gives way to the invitation
+  if (v.kind === "invite" && v.decided.answer === "yes") void stopMyTwinsTalks().catch(() => {});
+  void emitWorld().catch(() => {});
+});
+/** A card is showing and waits for an answer. */
+const cardShowing = () => {
+  const v = box.current();
+  return Boolean(v && !v.decided);
+};
+/** "persuade" cards → the live talk they answer */
+const cardTalk = new Map<string, string>();
 
 /** Map known errors to HTTP codes; everything else is a 500. */
 function fail(res: Response, e: unknown): void {
@@ -115,6 +142,7 @@ app.post("/api/twins/:id/deactivate", async (req, res) => {
   try {
     res.json(await deactivateTwin(getDb(), req.params.id));
     talks.cancel(req.params.id);
+    stopTalk(req.params.id);
     await emitWorld();
   } catch (e) {
     fail(res, e);
@@ -125,6 +153,7 @@ app.delete("/api/twins/:id", async (req, res) => {
   try {
     await deleteTwin(getDb(), req.params.id);
     talks.cancel(req.params.id);
+    stopTalk(req.params.id);
     res.json({ deleted: true });
     await emitWorld();
   } catch (e) {
@@ -185,7 +214,7 @@ async function settingsFrom(body: Record<string, unknown>): Promise<VillageSetti
   const provider = str(body.provider) ?? saved?.provider ?? "openrouter";
   const info = PROVIDERS.find((p) => p.id === provider);
   if (!info) throw new VillageError("invalid", `unknown AI provider "${provider}"`);
-  const chattiness = ["calm", "normal", "busy"].includes(String(body.chattiness)) ? (body.chattiness as VillageSettings["chattiness"]) : saved?.chattiness ?? "normal";
+  const chattiness = ["calm", "normal", "busy"].includes(String(body.chattiness)) ? (body.chattiness as VillageSettings["chattiness"]) : saved?.chattiness ?? "calm";
   return {
     provider,
     model: str(body.model) ?? (saved?.provider === provider ? saved.model : info.defaultModel),
@@ -275,24 +304,107 @@ app.post("/api/approvals/:id/resolve", async (req, res) => {
 const lastReactionAt = new Map<string, number>();
 const REACTION_COOLDOWN_MS = 45_000;
 /** "talk to Ravi": the conversation starts when the twin arrives (client reports it). */
-const talks = new TalkScheduler((twinId, targetTwinId) => {
+const talks = new TalkScheduler((twinId, talk) => {
   void (async () => {
     const llm = await ai.llm();
-    if (!llm) return;
-    const frames = await talkOnArrival(twinId, targetTwinId, llm);
+    if (!llm || !isWatched()) return;
+    if (talk.kind === "persuade") return persuade(twinId, talk, llm);
+    const frames = await talkOnArrival(twinId, talk.targetId, llm);
     if (frames.length > 0) io.emit("day", { frames });
-  })().catch((e) => console.error("ordered talk failed:", e));
+  })().catch((e) => console.error("talk failed:", e));
 });
+
+/**
+ * A live persuasion: lines go out one chunk at a time ("talk_lines"). When
+ * another twin is talking the player's twin into something, the player answers
+ * with the card; no answer → the twin decides itself inside the talk.
+ */
+async function persuade(persuaderId: string, talk: PendingTalk, llm: LlmClient): Promise<void> {
+  const all = await new DrizzleTwinRepository(getDb()).listAll();
+  const persuader = all.find((t) => t.id === persuaderId);
+  if (!persuader) return;
+  if (talk.ownerDecides) {
+    // checked again on arrival: meanwhile my twin may follow my order, sleep, cook or talk to someone else
+    const mine = all.find((t) => t.id === talk.targetId);
+    if (!mine || !mainCanBeInvited(mine, new Date(), inTalk(mine.id))) {
+      await endWalk(getDb(), persuaderId, new Date());
+      await emitWorld();
+      return;
+    }
+  }
+  let cardId: string | null = null;
+  const result = await runPersuasion(
+    {
+      persuaderId, targetId: talk.targetId, goal: talk.goal ?? null, groupIds: talk.groupIds ?? [],
+      context: talk.context ?? null, ownerDecides: Boolean(talk.ownerDecides)
+    },
+    {
+      db: getDb(), llm, registry, isWatched, emitWorld,
+      emitLines: (e) => io.emit("talk_lines", e),
+      emitState: (e) => io.emit("talk_state", e),
+      onFirstChunk: (c, goal) => {
+        if (!c.ownerDecides) return;
+        if (cardShowing()) {
+          c.ownerDecides = false; // another card is up: my twin answers for itself, no waiting
+          return;
+        }
+        const card = box.open(
+          {
+            kind: "persuade", fromTwinIds: [persuader.id], fromNames: [persuader.name], zone: null, action: null,
+            text: goal ? `${persuader.name}: "${goal}" — agree?` : `${persuader.name} wants to talk you into something — agree?`
+          },
+          () => {} // no answer: the twin answers for itself as the talk goes on
+        );
+        cardId = card.id;
+        cardTalk.set(card.id, c.id);
+      }
+    }
+  );
+  if (cardId) {
+    cardTalk.delete(cardId);
+    const shown = box.current();
+    if (result && shown?.id === cardId && !shown.decided) {
+      const target = (await new DrizzleTwinRepository(getDb()).listAll()).find((t) => t.id === talk.targetId);
+      const yes = result.outcome === "yes" || result.outcome === "condition";
+      box.decide(cardId, { by: "twin", answer: yes ? "yes" : "no", text: outcomeLine(target?.name ?? "Your twin", result.outcome, null) });
+    }
+  }
+}
+
+/** My twin said yes to an invitation: a talk it was walking to, or is in, gives way. */
+async function stopMyTwinsTalks(): Promise<void> {
+  const main = (await new DrizzleTwinRepository(getDb()).listAll()).find(isMainTwin);
+  if (!main) return;
+  talks.cancel(main.id);
+  stopTalk(main.id);
+}
+
+/** Stop a live talk of this twin (a new order always wins). */
+function stopTalk(twinId: string): void {
+  const live = registry.activeFor(twinId);
+  if (live) registry.stop(live.id);
+}
 
 app.post("/api/chat", async (req, res) => {
   try {
+    const userId = String(req.body?.userId ?? "");
+    const message = String(req.body?.message ?? "");
+    // during a live persuasion the chat box whispers (no AI call); a real order ends the talk
+    const whispered = await whisperToTwin(userId, message, registry);
+    if (whispered) {
+      res.json(whispered);
+      return;
+    }
     const llm = await ai.llm();
-    const result = await chatWithTwin(String(req.body?.userId ?? ""), String(req.body?.message ?? ""), llm);
+    const result = await chatWithTwin(userId, message, llm);
     res.json(result);
+    if (result.command) stopTalk(result.twinId);
     // The twin ACTED from the conversation (e.g. walked to the Lawn) — show it.
     if (result.worldChanged) await emitWorld();
-    if (result.targetTwinId && result.order?.kind === "talk_to") talks.schedule(result.twinId, result.targetTwinId);
-    else if (result.command) talks.cancel(result.twinId); // a newer order replaces a pending talk
+    if (result.targetTwinId && result.order?.kind === "talk_to") {
+      const goal = result.order.goal ?? null;
+      talks.schedule(result.twinId, goal ? { targetId: result.targetTwinId, kind: "persuade", goal } : { targetId: result.targetTwinId, kind: "talk" });
+    } else if (result.command) talks.cancel(result.twinId); // a newer order replaces a pending talk
     const learned = result.facts.length > 0 || result.goal !== null;
     const cooledDown = Date.now() - (lastReactionAt.get(result.twinId) ?? 0) > REACTION_COOLDOWN_MS;
     // A command already gave the owner visible action — no extra autonomous beat on top.
@@ -319,7 +431,10 @@ app.post("/api/order/release", async (req, res) => {
     const released = await releaseTwin(userId);
     res.json({ released });
     const mine = (await new DrizzleTwinRepository(getDb()).listAll()).find((t) => t.ownerUserId === userId);
-    if (mine) talks.cancel(mine.id);
+    if (mine) {
+      talks.cancel(mine.id);
+      stopTalk(mine.id);
+    }
     if (released) await emitWorld();
   } catch (e) {
     fail(res, e);
@@ -342,7 +457,9 @@ app.post("/api/order/arrived", async (req, res) => {
     }
     const userId = String(req.body?.userId ?? "");
     const mine = userId ? all.find((t) => t.ownerUserId === userId) : undefined;
-    res.json({ recorded: Boolean(updated), started: mine ? talks.arrived(mine.id) : false });
+    // a waiting talk starts the moment its twin gets there (any twin: village moments too)
+    const started = (twin ? talks.arrived(twin.id) : false) || (mine && mine.id !== twin?.id ? talks.arrived(mine.id) : false);
+    res.json({ recorded: Boolean(updated), started });
   } catch (e) {
     fail(res, e);
   }
@@ -353,6 +470,66 @@ app.get("/api/chat", async (req, res) => {
     res.json({ messages: await chatHistory(String(req.query.userId ?? "")) });
   } catch (e) {
     fail(res, e);
+  }
+});
+
+// ---- the invitation card ----
+
+app.get("/api/invitation", (_req, res) => {
+  res.json(box.current());
+});
+
+// Answer the card: {answer: "yes" | "no"} or {words: "<your own answer>"}. Your click is your newest word.
+app.post("/api/invitations/:id/answer", async (req, res) => {
+  try {
+    const card = box.current();
+    if (!card || card.id !== req.params.id || card.decided) {
+      res.status(404).json({ error: "no such card, or it is already decided" });
+      return;
+    }
+    const words = typeof req.body?.words === "string" ? req.body.words.trim().slice(0, 300) : "";
+    const answer = req.body?.answer === "yes" ? "yes" : req.body?.answer === "no" ? "no" : null;
+    if (!words && !answer) {
+      res.status(400).json({ error: "answer yes or no, or in your own words" });
+      return;
+    }
+    const decided: NonNullable<InvitationView["decided"]> = { by: "you", answer: words ? "words" : answer!, text: words || (answer === "yes" ? "Yes" : "No") };
+
+    if (card.kind === "persuade") {
+      const talkId = cardTalk.get(card.id);
+      if (talkId) registry.answer(talkId, words ? { kind: "words", text: words } : { kind: answer! });
+      box.decide(card.id, decided);
+      res.json({ ok: true });
+      return;
+    }
+
+    // an invitation: decided first, so the twin's own answer can't land on top of it
+    box.decide(card.id, decided);
+    res.json({ ok: true });
+    const db = getDb();
+    const now = new Date();
+    if (!words) {
+      box.retext(card.id, await applyInvitationAnswer(db, card, answer === "yes", now)); // what it did, e.g. "Sena left the village"
+      await emitWorld();
+      return;
+    }
+    // your own words: your twin goes over and says it, live
+    const all = await new DrizzleTwinRepository(db).listAll();
+    const main = all.find(isMainTwin);
+    const inviters = card.fromTwinIds.flatMap((id) => all.find((t) => t.id === id) ?? []);
+    if (!main || inviters.length === 0) {
+      box.retext(card.id, `${card.fromNames.join(" and ")} left the village`);
+      return;
+    }
+    talks.cancel(main.id);
+    stopTalk(main.id);
+    await sendToTalk(db, main, inviters[0], {
+      targetId: inviters[0].id, kind: "persuade", goal: words, groupIds: inviters.slice(1).map((t) => t.id), context: card.text
+    }, talks, now);
+    await emitWorld();
+  } catch (e) {
+    if (!res.headersSent) fail(res, e);
+    else console.error("answering the card failed:", e);
   }
 });
 
@@ -371,17 +548,48 @@ ensureLocalOwner(getDb())
   .then(async () => {
     const living = (await new DrizzleTwinRepository(getDb()).listAll()).length;
     console.log(`AiVillage: ${living} twins living in the village`);
+    // "My twin first": a village set up before calm became the default is switched to calm, once.
+    if (await settingsRepo().ensureCalmOnce()) console.log("AiVillage: chattiness set to calm (the new default)");
     // The village lives while someone watches; closing the app pauses it.
     startWorldClock({
-      emitFrames: (frames) => io.emit("day", { frames }),
-      isWatched: () => io.engine.clientsCount > 0,
+      isWatched,
       getLlm: () => ai.llm(),
-      getChattiness: () => ai.chattiness()
+      getChattiness: () => ai.chattiness(),
+      runMoment: async (side, llm) => {
+        const db = getDb();
+        const now = () => new Date();
+        const d: MomentDeps = {
+          db, llm, now, random: Math.random, talks, inTalk,
+          invitations: {
+            canOpen: () => box.canOpen(),
+            showing: cardShowing,
+            mainInvitable: (main) => mainCanBeInvited(main, now(), inTalk(main.id)),
+            start: async () => {
+              const opened = await startInvitation(box, { db, llm, now, random: Math.random, inTalk, isWatched });
+              if (opened) await emitWorld(); // the inviters set off
+              return opened;
+            }
+          },
+          runBeat: async (ids, nudgeBigMove) => {
+            claimTwins(ids); // the next-step loop leaves them alone meanwhile
+            try {
+              const { frames } = await runDay(llm, { onlyTwinIds: ids, beats: 1, nudgeBigMove });
+              if (frames.length > 0) io.emit("day", { frames });
+            } finally {
+              releaseTwins(ids);
+            }
+          }
+        };
+        const done = side === "others"
+          ? await runOthersMoment(pickWeighted(MOMENT_MIX, Math.random), d)
+          : await runMainMoment(pickWeighted(MAIN_MIX, Math.random), d);
+        if (done && done !== "bigmove" && done !== "beat") await emitWorld(); // someone is walking over
+      }
     });
     // Each twin that finishes an activity takes the next one from its plan (O13, to-do list mode).
     startNextStepLoop({
       emitWorld,
-      isWatched: () => io.engine.clientsCount > 0,
+      isWatched,
       getLlm: () => ai.llm(),
       getChattiness: () => ai.chattiness()
     });

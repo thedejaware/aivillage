@@ -86,22 +86,36 @@ export async function talkOnArrival(actorId: string, targetId: string, llm: LlmC
   );
 }
 
+/** A talk waiting for its twin to arrive: a plain talk or a persuasion. */
+export interface PendingTalk {
+  targetId: string;
+  kind: "talk" | "persuade";
+  /** persuade: what to convince the target of (null = the twin picks something itself) */
+  goal?: string | null;
+  /** persuade: others in it (an invitation group); they follow the outcome */
+  groupIds?: string[];
+  /** persuade: what led to it ("Sena and Ravi invited you to the cinema") */
+  context?: string | null;
+  /** persuade: the target is the player's twin and the player answers with the card */
+  ownerDecides?: boolean;
+}
+
 /**
- * "talk to Ravi" waits for the twin to actually arrive: the owner's client
- * reports arrival; a fallback timer covers the case where no client is watching.
+ * A talk waits for the twin to actually arrive: a client reports arrival; a
+ * fallback timer covers the case where no client is watching.
  */
 export class TalkScheduler {
-  private readonly pending = new Map<string, { targetId: string; timer: ReturnType<typeof setTimeout> }>();
+  private readonly pending = new Map<string, { talk: PendingTalk; timer: ReturnType<typeof setTimeout> }>();
 
   constructor(
-    private readonly run: (actorId: string, targetId: string) => void,
+    private readonly run: (actorId: string, talk: PendingTalk) => void,
     private readonly fallbackMs = 20_000
   ) {}
 
-  schedule(actorId: string, targetId: string): void {
+  schedule(actorId: string, talk: PendingTalk): void {
     this.cancel(actorId);
     const timer = setTimeout(() => this.fire(actorId), this.fallbackMs);
-    this.pending.set(actorId, { targetId, timer });
+    this.pending.set(actorId, { talk, timer });
   }
 
   /** The twin reached its target. Returns false when no talk was waiting. */
@@ -119,7 +133,7 @@ export class TalkScheduler {
     const p = this.pending.get(actorId);
     if (!p) return false;
     this.cancel(actorId);
-    this.run(actorId, p.targetId);
+    this.run(actorId, p.talk);
     return true;
   }
 }

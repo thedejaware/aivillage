@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  NEXT_STEP_CAP, actHoldMs, consentGiven, findAction, isOrderActive, isTired, placeOf, resolveAction,
+  NEXT_STEP_CAP, actHoldMs, consentGiven, findAction, isMainTwin, isOrderActive, isTired, placeOf, resolveAction,
   type Chattiness, type LlmClient, type OwnerOrder, type Relationship, type Twin
 } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
@@ -18,8 +18,9 @@ import { clearQueuedSteps, queuedSteps, queuedTwinIds, setQueuedSteps } from "./
 
 /**
  * O13 in "to-do list" mode: when a twin finishes an activity it takes the next
- * step from its plan; only when the plan is empty does its AI write a new one
- * (PLAN_STEPS activities per call). Planning calls are capped per rolling minute
+ * step from its plan; only when the plan is empty does a new one get written —
+ * by the AI for the player's own twin (PLAN_STEPS activities per call), by the
+ * rules for every other twin ("my twin first"). Planning calls are capped per rolling minute
  * by chattiness; twins waiting for a slot loiter where they are. Nothing runs
  * while nobody watches — energy stays frozen.
  */
@@ -178,7 +179,8 @@ export function startNextStepLoop(opts: NextStepLoopOptions): NextStepLoop {
       const jobs: Job[] = [];
       for (const x of due) {
         if (queuedSteps(x.id).length > 0) jobs.push({ twin: x, kind: "queue" }); // free: no AI call
-        else if (!llm) jobs.push({ twin: x, kind: "rule" });
+        // my twin first: only the player's own twin plans with AI; the others follow the rules
+        else if (!llm || !isMainTwin(x)) jobs.push({ twin: x, kind: "rule" });
         else if (budget > 0) {
           budget--;
           calls.push(t.getTime());
