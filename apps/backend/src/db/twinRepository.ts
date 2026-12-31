@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { MAX_STAMINA, type Twin, type TwinRepository, type TwinRole } from "@aivillage/shared";
 import type { DB } from "./client.js";
 import { twins } from "./schema.js";
+import { tellEndedStory } from "./storyWriter.js";
 
 type Row = typeof twins.$inferSelect;
 
@@ -57,7 +58,14 @@ export class DrizzleTwinRepository implements TwinRepository {
       pose: twin.pose ?? null,
       stamina: twin.stamina ?? MAX_STAMINA
     };
+    const [before] = await this.db.select({ order: twins.ownerOrder }).from(twins).where(eq(twins.id, twin.id)).limit(1);
     await this.db.insert(twins).values(row).onConflictDoUpdate({ target: twins.id, set: row });
+    // every order ends here, whoever ended it; a story that can't be saved never stops the twin
+    try {
+      await tellEndedStory(this.db, twin, before?.order ?? null, row.ownerOrder, new Date());
+    } catch (e) {
+      console.error("saving a story failed:", e);
+    }
   }
 
   /** Twins living in the village right now (deactivated twins are left out). */

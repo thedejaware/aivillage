@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { PLACES, actHoldMs, findAction, kitchenEnergyPhases, type Chattiness, type LlmClient, type OwnerOrder, type TwinCommand } from "@aivillage/shared";
 import { startTestDb, type TestDb } from "../db/helpers.js";
-import { startNextStepLoop } from "../../src/sim/nextStepLoop.js";
+import { applyStep, startNextStepLoop } from "../../src/sim/nextStepLoop.js";
 import { claimTwins, releaseTwins } from "../../src/sim/twinLocks.js";
 import { queuedSteps, clearQueuedSteps, setQueuedSteps } from "../../src/sim/stepQueue.js";
 import { DrizzleTwinRepository } from "../../src/db/twinRepository.js";
@@ -92,7 +92,7 @@ describe("startNextStepLoop", () => {
     expect(await twin(id)).toMatchObject({ stamina: 50, order: null });
   });
 
-  it("a free twin gets its next activity: an auto act order with its energy target, a memory, one world emit", async () => {
+  it("a free twin gets its next activity: an auto act order with its energy target, its story for later, one world emit", async () => {
     const id = await addTwin("Memo", { main: true, stamina: 80 });
     const emitWorld = vi.fn();
     const l = loop({ llm: fakeLlm({ Memo: step("pool", "swim") }), emitWorld });
@@ -104,8 +104,8 @@ describe("startNextStepLoop", () => {
     expect(t.locationZone).toBe("pool");
     expect(t.order).toMatchObject({ kind: "act", auto: true, zone: "pool", targetName: null, action: { id: "swim", anim: "swim" } });
     expect(Date.parse(t.order!.holdUntil) - T0.getTime()).toBe(actHoldMs(findAction("swim")!));
-    const mem = await new DrizzleMemoryRepository(tdb.db).recent(id, 3);
-    expect(mem[0]).toMatchObject({ kind: "act", content: "off to pool" });
+    expect(t.order!.story).toEqual({ text: "off to pool" });
+    expect(await new DrizzleMemoryRepository(tdb.db).recent(id, 3)).toEqual([]);
     expect(emitWorld).toHaveBeenCalledTimes(1);
   });
 
@@ -216,8 +216,7 @@ describe("startNextStepLoop", () => {
     l.stop();
     expect(await twin(memo)).toMatchObject({ stamina: 80, locationZone: "cinema", order: { auto: true, zone: "cinema", targetName: "Sena", action: { id: "watch_movie" }, energyTo: 77 } });
     expect(await twin(sena)).toMatchObject({ stamina: 60, locationZone: "cinema", order: { auto: true, zone: "cinema", targetName: "Memo", action: { id: "watch_movie" }, energyTo: 57 } });
-    const mem = await new DrizzleMemoryRepository(tdb.db).recent(sena, 3);
-    expect(mem.some((m) => m.kind === "act")).toBe(true);
+    expect((await twin(sena)).order!.story).toEqual({ text: "Sena joined Memo to watch a movie." });
   });
 
   it("a cook step: the dish rides on the order with the kitchen's energy phases; the partner cooks the same dish", async () => {
@@ -380,5 +379,32 @@ describe("orders waiting behind another one", () => {
     const id = await addTwin("Memo", { main: true, order: done([{ type: "talk_to", targetName: "Nobody" }, { type: "go", zone: "garden" }]) });
     await loop({ llm: null }).tick();
     expect(await orderOf(id)).toMatchObject({ kind: "go", zone: "garden" });
+  });
+});
+
+describe("the story waits for the end", () => {
+  const plan = (narrative: string, partner: string | null = null) => JSON.stringify([{ zone: "pool", action: "swim", partner, narrative }]);
+  const storyOf = async (narrative: string, partner: string | null = null) => {
+    const id = await addTwin("Memo", { main: true });
+    await addTwin("Grace Lee", { zone: "gym", order: order("gym", true) });
+    if (partner) await addTwin(partner);
+    await loop({ llm: fakeLlm({ Memo: plan(narrative, partner) }) }).tick();
+    expect(await new DrizzleMemoryRepository(tdb.db).recent(id, 5)).toEqual([]);
+    return (await new DrizzleTwinRepository(tdb.db).getById(id))!.order?.story?.text;
+  };
+  it("planning an activity tells nothing yet; the story travels with it", async () => {
+    expect(await storyOf("Memo glided through the cool water.")).toBe("Memo glided through the cool water.");
+  });
+  it("a story that names someone who isn't coming is replaced by a plain one", async () => {
+    expect(await storyOf("Memo swam laps with Grace, laughing.")).toBe("Memo went to the pool to swim.");
+  });
+  it("a plain cooking story names the dish that is really cooked", async () => {
+    const id = await addTwin("Cook", { stamina: 90 });
+    const t = (await new DrizzleTwinRepository(tdb.db).getById(id))!;
+    const plain = { zone: "kitchen" as const, action: "cook", partner: null, narrative: "Cook went to the kitchen to cook a meal.", dish: { name: "salad", look: "salad" as const } };
+    expect((await applyStep(tdb.db, t, plain, T0)).order?.story?.text).toBe("Cook went to the kitchen to cook salad.");
+  });
+  it("the partner who does come may be in it", async () => {
+    expect(await storyOf("Memo and Aiko raced to the far wall.", "Aiko")).toBe("Memo and Aiko raced to the far wall.");
   });
 });

@@ -14,6 +14,7 @@ import { clearQueuedSteps, queuedSteps } from "../../src/sim/stepQueue.js";
 import { DrizzleTwinRepository } from "../../src/db/twinRepository.js";
 import { DrizzleRelationshipRepository } from "../../src/db/relationshipRepository.js";
 import { DrizzleConversationRepository } from "../../src/db/conversationRepository.js";
+import { DrizzleMemoryRepository } from "../../src/db/memoryRepository.js";
 
 const NOW = new Date("2026-10-24T12:00:00Z");
 const inMs = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
@@ -339,6 +340,9 @@ describe("applyInvitationAnswer", () => {
       expect(t.order?.zone).toBe("cinema");
       expect(t.order?.targetName).toBe("Memo");
     }
+    expect(memo.order?.story?.text).toBe("Memo joined Sena and Ravi to watch a movie at the cinema.");
+    expect((await getTwin(senaId)).order?.story?.text).toBe("Memo joined Sena to watch a movie at the cinema.");
+    expect((await new DrizzleMemoryRepository(tdb.db).recent(memoId, 20)).filter((m) => m.content.includes("joined"))).toEqual([]);
     expect(await score(memoId, senaId)).toBe(before[0] + 3);
     expect(await score(senaId, memoId)).toBe(before[1] + 3);
     expect(await score(memoId, raviId)).toBe(before[2] + 3);

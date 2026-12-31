@@ -198,8 +198,14 @@ describe("chatWithTwin actions", () => {
     expect(out.order).toMatchObject({ kind: "act", targetName: "Ravi", action: { id: "hug", refused: false } });
     const rel = await sql().unsafe(`select score from relationships where from_twin_id = '${mineId}' and to_twin_id = '${raviId}'`);
     expect(Number(rel[0].score)).toBeGreaterThan(0);
-    const mem = await sql().unsafe(`select content from memories where twin_id = '${raviId}' and kind = 'act'`);
-    expect(String(mem[0]?.content)).toContain("hug");
+    // …once my twin really got there
+    const hugs = () => sql().unsafe(`select twin_id from memories where kind = 'act' and content like '%hug%'`);
+    expect(await hugs()).toEqual([]);
+    const repo = new DrizzleTwinRepository(tdb.db);
+    const t = await mine();
+    await repo.save({ ...t, order: { ...t.order!, arrivedAt: new Date().toISOString() } });
+    await repo.save({ ...t, order: null });
+    expect((await hugs()).map((m) => m.twin_id).sort()).toEqual([mineId, raviId].sort());
   });
 
   it("a cheek kiss Ravi refuses hurts a little and is remembered", async () => {

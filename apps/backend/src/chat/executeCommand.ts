@@ -40,9 +40,11 @@ export async function executeCommand(db: DB, twin: Twin, command: TwinCommand, a
       importance: 1, createdAt: now.toISOString()
     });
   }
+  let story: OwnerOrder["story"];
   if (order?.kind === "act" && order.action && applied.target) {
-    if (placeOf(order.action.place)) await bringAlong(applied.twin, applied.target, order, twinRepo, relRepo, memRepo, now);
-    else await recordSocialAction(twin, applied.target, order.action, relRepo, memRepo, now);
+    story = placeOf(order.action.place)
+      ? await bringAlong(applied.twin, applied.target, order, twinRepo, relRepo, now)
+      : await recordSocialAction(twin, applied.target, order.action, relRepo);
   }
   if (order?.action && applied.declinedBy) {
     const no = applied.declinedBy;
@@ -53,19 +55,17 @@ export async function executeCommand(db: DB, twin: Twin, command: TwinCommand, a
       await memRepo.append({ id: randomUUID(), twinId, kind: "act", content: line, importance: 1, createdAt: now.toISOString() });
     }
   }
-  return { twin: applied.twin, changed: true, targetTwinId: applied.target?.id ?? null, refusal: applied.refusal, reply };
+  return { twin: order && story ? { ...applied.twin, order: { ...order, story } } : applied.twin, changed: true, targetTwinId: applied.target?.id ?? null, refusal: applied.refusal, reply };
 }
 
-/** Touch changes feelings: an accepted hug brings two twins closer, a refusal stings. Both remember it. */
+/** Touch changes feelings: an accepted hug brings two twins closer, a refusal stings. Returns the story both remember once it happened. */
 async function recordSocialAction(
   actor: Twin,
   target: Twin,
   action: PerformedAction,
-  relRepo: DrizzleRelationshipRepository,
-  memRepo: DrizzleMemoryRepository,
-  at: Date
-): Promise<void> {
-  const line = action.refused
+  relRepo: DrizzleRelationshipRepository
+): Promise<OwnerOrder["story"]> {
+  const text = action.refused
     ? `${actor.name} tried to ${action.label} ${target.name}, but ${target.name} said no.`
     : `${actor.name} and ${target.name} shared a ${action.label}.`;
   if (action.refused) {
@@ -74,9 +74,7 @@ async function recordSocialAction(
     await relRepo.applyDelta(actor.id, target.id, 3);
     await relRepo.applyDelta(target.id, actor.id, 4);
   }
-  for (const twinId of [actor.id, target.id]) {
-    await memRepo.append({ id: randomUUID(), twinId, kind: "act", content: line, importance: 2, createdAt: at.toISOString() });
-  }
+  return { text, also: target.id };
 }
 
 /** "Take Sena to the cinema" / "cook pasta with Sena": the partner agreed and comes along — same activity (same dish), same place. */
@@ -86,10 +84,10 @@ async function bringAlong(
   order: OwnerOrder,
   twinRepo: DrizzleTwinRepository,
   relRepo: DrizzleRelationshipRepository,
-  memRepo: DrizzleMemoryRepository,
   at: Date
-): Promise<void> {
+): Promise<OwnerOrder["story"]> {
   const action = order.action!;
+  const story = { text: `${actor.name} and ${partner.name} went to ${action.label} together.` };
   clearQueuedSteps(partner.id);
   await twinRepo.save({
     ...settled(partner, at),
@@ -98,13 +96,11 @@ async function bringAlong(
       ...order, auto: true, targetName: actor.name,
       ...orderEnergy(staminaOf(partner, at), action, order.zone),
       label: `${action.label} with ${actor.name}`,
-      action: { ...action, targetName: actor.name, refused: false }
+      action: { ...action, targetName: actor.name, refused: false },
+      story
     }
   });
   await relRepo.applyDelta(actor.id, partner.id, 2);
   await relRepo.applyDelta(partner.id, actor.id, 2);
-  const line = `${actor.name} and ${partner.name} went to ${action.label} together.`;
-  for (const twinId of [actor.id, partner.id]) {
-    await memRepo.append({ id: randomUUID(), twinId, kind: "act", content: line, importance: 2, createdAt: at.toISOString() });
-  }
+  return story;
 }

@@ -40,6 +40,8 @@ export interface OwnerOrder {
   goal?: string | null;
   /** kind "talk_to": the trip it is asking for; done alone when the other says no */
   trip?: TwinCommand;
+  /** what Recent Life tells once this is over and really happened; `also` = a twin that remembers it too */
+  story?: { text: string; also?: string };
   /** the player's other orders from the same message, started one by one when this one is over */
   next?: TwinCommand[];
   /** chosen by the twin's own AI (not an order from the player) */

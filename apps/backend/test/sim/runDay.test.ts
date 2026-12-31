@@ -444,7 +444,10 @@ describe("runDay: places and energy", () => {
     await sql().unsafe(`insert into relationships (from_twin_id, to_twin_id, score) values ('${b}', '${a}', 20)`);
     const llm = new CannedLlmClient([JSON.stringify({ verb: "act", target: "Buddy", kind: null, action: "watch_movie", narrative: "Fan takes Buddy to the cinema." })]);
     await runDay(llm, { beats: 1, onlyTwinIds: [a], db: tdb.db });
-    expect((await new DrizzleTwinRepository(tdb.db).getById(a))!.order).toMatchObject({ zone: "cinema", targetName: "Buddy" });
+    expect((await new DrizzleTwinRepository(tdb.db).getById(a))!.order).toMatchObject({
+      zone: "cinema", targetName: "Buddy", story: { text: "Fan takes Buddy to the cinema.", also: b }
+    });
+    expect(await sql().unsafe(`select id from memories where kind = 'act'`)).toEqual([]); // told when it is over
   });
 });
 

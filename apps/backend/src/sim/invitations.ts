@@ -11,6 +11,7 @@ import { DrizzleRelationshipRepository } from "../db/relationshipRepository.js";
 import { DrizzleConversationRepository, twinRefs } from "../db/conversationRepository.js";
 import { placeOptions, type NextStep } from "../agent/nextStepPlanner.js";
 import { REST_ACTION, canJoinMoment, isTiring, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
+import { plainStory } from "./story.js";
 import { queuedSteps, setQueuedSteps } from "./stepQueue.js";
 
 /**
@@ -244,7 +245,7 @@ export async function decideByItself(
 // --- Going (or not) ---
 
 /** An automatic act order at the place, like a step of the twin's own plan. */
-function goOrder(who: Twin, action: PerformedAction, zone: string, withName: string | null, now: Date): OwnerOrder {
+function goOrder(who: Twin, action: PerformedAction, zone: string, withName: string | null, now: Date, story: string): OwnerOrder {
   return {
     ...orderEnergy(staminaOf(who, now), action, zone),
     kind: "act",
@@ -254,7 +255,8 @@ function goOrder(who: Twin, action: PerformedAction, zone: string, withName: str
     label: withName ? `${action.label} with ${withName}` : action.label,
     issuedAt: now.toISOString(),
     holdUntil: new Date(now.getTime() + actHoldMs(action)).toISOString(),
-    action: { ...action, targetName: withName }
+    action: { ...action, targetName: withName },
+    story: { text: story }
   };
 }
 
@@ -274,23 +276,24 @@ function invitedAction(inv: Pick<InvitationView, "zone" | "action">): PerformedA
  * own twin saying yes: the newest word wins).
  */
 async function sendTwin(
-  db: DB, who: Twin, action: PerformedAction, zone: string, withName: string | null, now: Date, obey: boolean
+  db: DB, who: Twin, action: PerformedAction, zone: string, withName: string | null, now: Date, obey: boolean,
+  story = plainStory(who.name, zone, action.label, withName)
 ): Promise<boolean> {
   if (!obey && isOrderActive(who.order, now) && !who.order!.auto) return false;
   const step: NextStep = {
     zone: zone as PlaceId, action: action.id, partner: withName,
-    narrative: `${who.name} heads to ${placeOf(zone)?.label ?? zone} to ${action.label}.`,
+    narrative: story,
     ...(action.dish ? { dish: action.dish } : {})
   };
   const cooking = isOrderActive(who.order, now) && who.order!.action?.id === "cook";
   const tooTired = isTired(staminaOf(who, now)) && isTiring(action, zone);
   if (cooking || tooTired) {
     const home = restPlaceFor(staminaOf(who, now));
-    const sleep: NextStep = { zone: home, action: REST_ACTION[home] ?? "sleep", partner: null, narrative: `${who.name} goes home to sleep first.` };
+    const sleep: NextStep = { zone: home, action: REST_ACTION[home] ?? "sleep", partner: null, narrative: plainStory(who.name, home, findAction(REST_ACTION[home] ?? "sleep")?.label ?? "sleep") };
     setQueuedSteps(who.id, [...(tooTired ? [sleep] : []), step, ...queuedSteps(who.id)]);
     return true;
   }
-  await new DrizzleTwinRepository(db).save({ ...settled(who, now), locationZone: zone, order: goOrder(who, action, zone, withName, now) });
+  await new DrizzleTwinRepository(db).save({ ...settled(who, now), locationZone: zone, order: goOrder(who, action, zone, withName, now, story) });
   return true;
 }
 
@@ -320,14 +323,15 @@ export async function applyInvitationAnswer(
 
   let result: string;
   if (accept && main) {
-    await sendTwin(db, main, action, place.zone, inviters[0].name, now, true);
-    for (const t of inviters) await sendTwin(db, t, action, place.zone, main.name, now, false);
+    await sendTwin(db, main, action, place.zone, inviters[0].name, now, true,
+      `${main.name} joined ${names} to ${action.label} at ${place.label}.`);
+    for (const t of inviters) {
+      await sendTwin(db, t, action, place.zone, main.name, now, false, `${main.name} joined ${t.name} to ${action.label} at ${place.label}.`);
+    }
     for (const t of inviters) {
       await relRepo.applyDelta(main.id, t.id, 3);
       await relRepo.applyDelta(t.id, main.id, 3);
-      await remember(t.id, `${main.name} joined ${t.name} to ${action.label} at ${place.label}.`);
     }
-    await remember(main.id, `${main.name} joined ${names} to ${action.label} at ${place.label}.`);
     result = `✅ Going to ${place.label} with ${names}`;
   } else {
     for (const t of inviters) {

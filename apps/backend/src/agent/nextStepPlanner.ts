@@ -4,6 +4,7 @@ import {
   type Dish, type LlmClient, type PlaceId, type Relationship, type Twin
 } from "@aivillage/shared";
 import { activityDelta, dishNamed, isTiring, randomDish, staminaAfter, staminaOf, REST_ACTION } from "../sim/activity.js";
+import { plainStory } from "../sim/story.js";
 import { ownLifeLines } from "./identity.js";
 
 /**
@@ -157,7 +158,7 @@ export function buildNextStepPrompt(twin: Twin, ctx: NextStepContext, count: num
     .filter(Boolean)
     .join("\n");
   const rels = ctx.relationships.length > 0 ? ctx.relationships.map((r) => `- ${r.name}: ${r.label}`).join("\n") : "- you barely know anyone yet";
-  const stepShape = `{"zone":"<place id>","action":"<activity id>","dish":"<only for cook: the dish>","partner":<villager name or null>,"narrative":"<one vivid third-person sentence>"}`;
+  const stepShape = `{"zone":"<place id>","action":"<activity id>","dish":"<only for cook: the dish>","partner":<villager name or null>,"narrative":"<one vivid third-person sentence in the past tense, told after it is over; name nobody but the partner>"}`;
   const canCook = !tired && ctx.places.some((p) => p.zone === "kitchen");
   return [
     `You are ${twin.name}, living in AiVillage — a small village along one main street, from the shared house to the rollercoaster.`,
@@ -236,8 +237,7 @@ export function parseNextStep(raw: string, ctx: NextStepContext, random: () => n
   return parseNextSteps(raw, ctx, random)[0] ?? null;
 }
 
-const narrate = (twin: Twin, zone: PlaceId, action: string) =>
-  `${twin.name} heads to ${(ZONE_DISPLAY[zone] ?? zone).toLowerCase()} to ${findAction(action)?.label ?? action}.`;
+const narrate = (twin: Twin, zone: PlaceId, action: string) => plainStory(twin.name, zone, findAction(action)?.label ?? action);
 
 const pick = <T>(xs: T[], random: () => number): T => xs[Math.min(xs.length - 1, Math.floor(random() * xs.length))];
 

@@ -17,6 +17,7 @@ import { spendBeat } from "../economy/energy.js";
 import { planBeat } from "../agent/planner.js";
 import { converse } from "./conversation.js";
 import { isBusyNow, isSettledNow, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
+import { plainStory, storyOr } from "./story.js";
 
 export interface DayResult {
   /** One WorldState snapshot per beat — the client plays these back over time. */
@@ -397,24 +398,27 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
               label: partner ? `${action.label} ${partner.name}` : action.label,
               issuedAt: runStartedAt.toISOString(),
               holdUntil: new Date(runStartedAt.getTime() + actHoldMs(action)).toISOString(),
-              action
+              action,
+              // told when it is over (Recent Life), and only if it really happened
+              story: {
+                text: partner && refused
+                  ? `${partner.name} said no to ${/^[aeiou]/i.test(action.label) ? "an" : "a"} ${action.label} from ${w.twin.name}.`
+                  : storyOr(plainStory(w.twin.name, zone, action.label, partner?.name), beatResult.narrative,
+                      loaded.filter((t) => t.id !== w.twin.id).map((t) => t.name), partner?.name ?? null),
+                ...(partner ? { also: partner.id } : {})
+              }
             }
           };
           const zz = zoneByName.get(zone) ?? DEFAULT_ZONES[0];
           positions[w.twin.id] = { col: zz.col, row: zz.row };
           if (partner && refused) {
             await shift(w.twin.id, partner.id, -3);
-            const line = `${partner.name} said no to ${/^[aeiou]/i.test(action.label) ? "an" : "a"} ${action.label} from ${w.twin.name}.`;
-            w.recent.push(remember(w.twin.id, "act", line));
-            remember(partner.id, "act", line);
-            says[w.twin.id] = line;
+            says[w.twin.id] = w.twin.order!.story!.text;
           } else {
             if (partner) {
               await shift(w.twin.id, partner.id, 3);
               await shift(partner.id, w.twin.id, 2);
-              remember(partner.id, "act", beatResult.narrative);
             }
-            w.recent.push(remember(w.twin.id, "act", beatResult.narrative));
             says[w.twin.id] = beatResult.narrative;
           }
         }

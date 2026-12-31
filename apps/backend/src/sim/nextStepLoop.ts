@@ -15,6 +15,7 @@ import { OWNER_FACT_KIND } from "../chat/twinChat.js";
 import { executeCommand } from "../chat/executeCommand.js";
 import { talkOf, type PendingTalk } from "./orderedTalk.js";
 import { isTiring, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
+import { plainStory, storyOr } from "./story.js";
 import { claimTwins, isClaimed, releaseTwins } from "./twinLocks.js";
 import { clearQueuedSteps, queuedSteps, queuedTwinIds, setQueuedSteps } from "./stepQueue.js";
 
@@ -54,7 +55,7 @@ const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
  * Start a step: an automatic act order at the place (held for the activity +
- * the walk), energy spent or restored, a memory. An invited partner who agrees
+ * the walk), energy spent or restored, its story for when it is over. An invited partner who agrees
  * (and isn't too tired for something tiring) gets the matching order; a "no" is
  * remembered and the twin goes alone.
  */
@@ -72,8 +73,9 @@ export async function applyStep(db: DB, twin: Twin, step: NextStep, now: Date, r
 
   let partner: Twin | null = null;
   let declined: Twin | null = null;
+  const all = await repo.listAll();
   if (step.partner) {
-    const p = (await repo.listAll()).find((t) => t.id !== twin.id && sameName(t.name, step.partner!));
+    const p = all.find((t) => t.id !== twin.id && sameName(t.name, step.partner!));
     if (p && !isOrderActive(p.order, now)) {
       const feeling = (await relRepo.get(p.id, twin.id))?.score ?? 0;
       const def = findAction(action.id);
@@ -83,7 +85,7 @@ export async function applyStep(db: DB, twin: Twin, step: NextStep, now: Date, r
     }
   }
 
-  const orderWith = (withName: string | null, who: Twin): OwnerOrder => ({
+  const orderWith = (withName: string | null, who: Twin, story: string): OwnerOrder => ({
     ...orderEnergy(staminaOf(who, now), action, zone),
     kind: "act",
     auto: true,
@@ -92,7 +94,8 @@ export async function applyStep(db: DB, twin: Twin, step: NextStep, now: Date, r
     label: withName ? `${action.label} with ${withName}` : action.label,
     issuedAt: now.toISOString(),
     holdUntil: new Date(now.getTime() + actHoldMs(action)).toISOString(),
-    action: { ...action, targetName: withName }
+    action: { ...action, targetName: withName },
+    story: { text: story }
   });
   const remember = (twinId: string, content: string) =>
     memRepo.append({ id: randomUUID(), twinId, kind: "act", content, importance: 1, createdAt: now.toISOString() });
@@ -100,14 +103,17 @@ export async function applyStep(db: DB, twin: Twin, step: NextStep, now: Date, r
   const updated: Twin = {
     ...settled(twin, now),
     locationZone: zone,
-    order: orderWith(partner?.name ?? null, twin)
+    order: orderWith(partner?.name ?? null, twin, storyOr(
+      plainStory(twin.name, zone, action.label, partner?.name),
+      // the planner's plain story doesn't know the dish yet
+      step.narrative === plainStory(twin.name, zone, findAction(action.id)?.label ?? "") ? "" : step.narrative,
+      all.filter((t) => t.id !== twin.id).map((t) => t.name), partner?.name ?? null
+    ))
   };
   await repo.save(updated);
-  await remember(twin.id, step.narrative || `${twin.name} went to ${action.label}.`);
 
   if (partner) {
-    await repo.save({ ...settled(partner, now), locationZone: zone, order: orderWith(twin.name, partner) });
-    await remember(partner.id, `${partner.name} joined ${twin.name} to ${action.label}.`);
+    await repo.save({ ...settled(partner, now), locationZone: zone, order: orderWith(twin.name, partner, `${partner.name} joined ${twin.name} to ${action.label}.`) });
     await relRepo.applyDelta(twin.id, partner.id, 2);
     await relRepo.applyDelta(partner.id, twin.id, 2);
   } else if (declined) {
