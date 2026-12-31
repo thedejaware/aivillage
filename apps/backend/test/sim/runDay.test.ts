@@ -13,7 +13,7 @@ import { CannedLlmClient } from "../../src/sim/cannedLlm.js";
 import { startTestDb, type TestDb } from "../db/helpers.js";
 import { DrizzleTwinRepository } from "../../src/db/twinRepository.js";
 import { DrizzleConversationRepository } from "../../src/db/conversationRepository.js";
-import { actHoldMs, findAction, colorForId, DEFAULT_ZONES, type LlmClient } from "@aivillage/shared";
+import { actHoldMs, findAction, colorForId, DEFAULT_ZONES, ZONE_DISPLAY, type LlmClient } from "@aivillage/shared";
 
 // ─── zone centres (from DEFAULT_ZONES in world.ts) ───────────────────────────
 const zoneAt = (name: string) => {
@@ -484,6 +484,19 @@ describe("runDay: saved conversations", () => {
         ],
         moment: "TalkA and TalkB became friends"
       });
+    } finally {
+      await tdb.stop();
+    }
+  }, 60_000);
+
+  it("the AI that writes a chat is told the place it is saved at", async () => {
+    const { tdb } = await makeDb(["WhereA", "WhereB"]);
+    try {
+      const canned = new CannedLlmClient([mkChat("WhereA", "WhereB"), mkScheme("WhereB"), mkConvo("WhereA", "WhereB")]);
+      const prompts: string[] = [];
+      await runDay({ generate: (p: string) => { prompts.push(p); return canned.generate(); } }, { beats: 1, db: tdb.db });
+      const [saved] = await new DrizzleConversationRepository(tdb.db).recent(1);
+      expect(prompts.some((p) => p.includes(`WhereA and WhereB are both at ${ZONE_DISPLAY[saved.zone!]} right now`))).toBe(true);
     } finally {
       await tdb.stop();
     }

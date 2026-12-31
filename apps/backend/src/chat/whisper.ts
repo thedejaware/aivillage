@@ -22,7 +22,7 @@ export async function whisperToTwin(userId: string, text: string, registry: Talk
   const twin = all.find((t) => t.ownerUserId === userId);
   if (!twin) return null;
   const talk = registry.activeFor(twin.id);
-  if (!talk) return null;
+  if (!talk || talk.stopped) return null; // stopped: it takes no more hints
 
   if (parseCommand(hint, all.filter((t) => t.id !== twin.id).map((t) => t.name))) {
     registry.stop(talk.id); // a new order always wins

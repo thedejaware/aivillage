@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { DEFAULT_ZONES, colorForId, type OwnerOrder } from "@aivillage/shared";
+import { DEFAULT_ZONES, ZONE_DISPLAY, colorForId, type OwnerOrder } from "@aivillage/shared";
 import { startTestDb, type TestDb } from "../db/helpers.js";
 import { CannedLlmClient } from "../../src/sim/cannedLlm.js";
 import { talkOnArrival } from "../../src/sim/orderedTalk.js";
@@ -103,6 +103,29 @@ describe("talkOnArrival: 'tell Ravi …'", () => {
     const prompts: string[] = [];
     await talkOnArrival(memoId, raviId, { generate: async (p: string) => { prompts.push(p); return convo; } }, tdb.db);
     expect(prompts[0]).toContain("dinner is ready");
+  });
+});
+
+describe("talkOnArrival: the place, and whose idea it was", () => {
+  it("the AI is told the place the talk is saved at", async () => {
+    const prompts: string[] = [];
+    await talkOnArrival(memoId, raviId, { generate: async (p: string) => { prompts.push(p); return convo; } }, tdb.db);
+    const [saved] = await new DrizzleConversationRepository(tdb.db).recent(1);
+    expect(prompts[0]).toContain(`are both at ${ZONE_DISPLAY[saved.zone!]} right now`);
+  });
+
+  it("a talk the twin started by itself is not saved as the player's order", async () => {
+    const repo = new DrizzleTwinRepository(tdb.db);
+    const order: OwnerOrder = {
+      kind: "talk_to", auto: true, zone: "event_space", targetName: "Ravi", label: "Going to talk to Ravi",
+      issuedAt: new Date().toISOString(), holdUntil: new Date(Date.now() + 60_000).toISOString()
+    };
+    await repo.save({ ...(await repo.getById(memoId))!, order });
+    await talkOnArrival(memoId, raviId, new CannedLlmClient([convo]), tdb.db);
+    expect((await new DrizzleConversationRepository(tdb.db).recent(1))[0].kind).toBe("chat");
+    await repo.save({ ...(await repo.getById(memoId))!, order: { ...order, auto: undefined } });
+    await talkOnArrival(memoId, raviId, new CannedLlmClient([convo]), tdb.db);
+    expect((await new DrizzleConversationRepository(tdb.db).recent(1))[0].kind).toBe("talk");
   });
 });
 

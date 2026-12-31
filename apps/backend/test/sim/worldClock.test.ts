@@ -58,6 +58,20 @@ describe("startWorldClock: a moment for the others and one for my twin, every 2â
     wc.stop();
   });
 
+  it("the tab closes during the first moment: the second one waits until somebody watches again", async () => {
+    let watched = true;
+    const { wc, runMoment, advance } = setup({ watched: () => watched });
+    runMoment.mockImplementationOnce(async () => { watched = false; });
+    await advance(120_000);
+    expect(runMoment).toHaveBeenCalledTimes(1);
+    await advance(60_000);
+    expect(runMoment).toHaveBeenCalledTimes(1);
+    watched = true;
+    await advance(5_000);
+    expect(sides(runMoment)).toEqual(["others", "main"]);
+    wc.stop();
+  });
+
   it("no AI set up â†’ no moments", async () => {
     const { wc, runMoment, advance } = setup({ llm: null });
     await advance(300_000);

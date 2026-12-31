@@ -11,3 +11,8 @@ node_modules/
 **/node_modules/
 .turbo/
 drizzle/
+
+# macOS and build leftovers
+.DS_Store
+_tmp_*
+*.tsbuildinfo

@@ -58,6 +58,8 @@ const TR_GO_RE = /\b(git|gidin|yürü)\b/;
 const SELF_SUBJECT_RE = /\b(i|we|i'm|im|i'll|i'd|we're|we'll|they|he|she)\b/;
 const POLITE_ASK_RE = /\b(can|could|would|will) you\b|\bplease\b/;
 
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function matchVillager(rest: string, villagers: string[]): string | null {
   const r = rest.trim().toLowerCase();
   const byLength = [...villagers].sort((a, b) => b.length - a.length);
@@ -66,6 +68,22 @@ function matchVillager(rest: string, villagers: string[]): string | null {
     if (r === n || r.startsWith(`${n} `) || r.startsWith(`${n},`) || r.startsWith(`${n}!`) || r.startsWith(`${n}?`) || r.startsWith(`${n}.`)) return v;
   }
   return null;
+}
+
+/** First names that are also everyday words: only a name when written with a capital inside a sentence. */
+const WORD_NAMES = new Set(["will", "may", "mark", "hope", "art", "rose", "summer", "chase", "sunny"]);
+
+/** "convince Pablo" → "convince Pablo Ruiz", when only one villager is called Pablo. */
+function withFullNames(message: string, villagers: string[]): string {
+  let out = message;
+  for (const full of villagers) {
+    const [first, ...rest] = full.split(/\s+/);
+    if (rest.length === 0 || villagers.filter((v) => v.split(/\s+/)[0].toLowerCase() === first.toLowerCase()).length > 1) continue;
+    const word = WORD_NAMES.has(first.toLowerCase());
+    out = out.replace(new RegExp(`(?<![\\p{L}])${escapeRe(first)}(?![\\p{L}])(?!\\s+${escapeRe(rest.join(" "))})`, "giu"), (m: string, at: number, s: string) =>
+      word && (m[0] !== first[0] || /(?:^|[.!?])\s*$/.test(s.slice(0, at))) ? m : full);
+  }
+  return out;
 }
 
 /** Text in front of the verb names someone else as the subject → not an order to the twin. */
@@ -270,7 +288,6 @@ function parseClause(clause: string, villagers: string[]): TwinCommand | null {
 const PERSUADE_VERB_RE = /\b(?:convince|persuade)\s+/i;
 const ASK_TO_RE = /\bask\s+/i;
 const PRONOUN_RE = /^(?:her|him|them)\b/i;
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The villager named last in `text` ("go talk to Sena and …" → Sena). */
 function lastNamed(text: string, villagers: string[]): string | null {
@@ -280,6 +297,21 @@ function lastNamed(text: string, villagers: string[]): string | null {
     if (at >= 0 && (!best || at > best.at)) best = { name: v, at };
   }
   return best?.name ?? null;
+}
+
+/** "I want you to convince Ravi": said about the twin, so still an order. */
+const YOU_DO_IT_RE = /\byou\s+(?:(?:to|should|must|could|can|need to|have to)\s+)?(?:go\s+)?(?:and\s+)?$|\b(?:let's|lets)\s+$/i;
+const ASKS_ABOUT_RE = /^(?:did|does|has|have|had|was|were)\b/i;
+
+/** "Sena tried to convince Ravi", "did Aiko persuade Ravi": somebody else did it, so it is no order. */
+function someoneElseConvinces(before: string, villagers: string[]): boolean {
+  const clause = before.split(/[.!?;,\n]+/).pop()!.trimStart();
+  if (ASKS_ABOUT_RE.test(clause)) return true;
+  if (YOU_DO_IT_RE.test(clause)) return false;
+  if (aboutSomeoneElse(clause.toLowerCase(), clause.length)) return true;
+  // a villager right in front of a verb is the one who does it ("Sena will …"), not in "talk to Sena and …"
+  return villagers.some((v) =>
+    new RegExp(`\\b${escapeRe(v)}\\s+(?!(?:and|then|now|at|in|on|to|with|please|first|again|quickly)\\b)`, "i").test(clause));
 }
 
 /**
@@ -305,6 +337,7 @@ function parsePersuade(message: string, villagers: string[]): TwinCommand | null
   if (!name) return null;
   const toGoal = /^\s*to\s+(.+)$/i.exec(rest);
   if (ask && !toGoal) return undefined;
+  if (someoneElseConvinces(text.slice(0, m.index), villagers)) return null;
   const goal = (toGoal?.[1] ?? rest.replace(/^\s*that\s+/i, "")).trim();
   return goal ? { type: "persuade", targetName: name, goal } : { type: "talk_to", targetName: name };
 }
@@ -335,7 +368,8 @@ export function isShortOrder(message: string): boolean {
 }
 
 /** Detect a clear owner command in a chat message. Returns null for normal conversation. */
-export function parseCommand(message: string, villagers: string[]): TwinCommand | null {
+export function parseCommand(said: string, villagers: string[]): TwinCommand | null {
+  const message = withFullNames(said, villagers);
   const persuade = parsePersuade(message, villagers);
   if (persuade !== undefined) return persuade;
   const clauses = message.toLowerCase().split(/[.!?;,\n]+/).map((c) => c.trim()).filter(Boolean);

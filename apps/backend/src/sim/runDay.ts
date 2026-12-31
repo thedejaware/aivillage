@@ -300,8 +300,10 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
 
       if (beatResult.verb === "chat" && targetTwin && targetTwin.id !== w.twin.id) {
         try {
+          // Café (maker_space): actor at {dc:-0.8, dr:+0.3}, target at {dc:+0.6, dr:-0.3}.
+          const venue = sceneVenue(w.twin, targetTwin, "maker_space");
           const convo = await converse(
-            { a: w.twin, b: targetTwin, scoreAtoB: scoreOf(w.twin.id, targetTwin.id), scoreBtoA: scoreOf(targetTwin.id, w.twin.id) },
+            { a: w.twin, b: targetTwin, zone: venue, scoreAtoB: scoreOf(w.twin.id, targetTwin.id), scoreBtoA: scoreOf(targetTwin.id, w.twin.id) },
             llm
           );
           const crossA = await shift(w.twin.id, targetTwin.id, convo.deltaAtoB);
@@ -319,8 +321,6 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
               remember(targetTwin.id, "moment", cross, 2);
             }
           }
-          // Café (maker_space): actor at {dc:-0.8, dr:+0.3}, target at {dc:+0.6, dr:-0.3}.
-          const venue = sceneVenue(w.twin, targetTwin, "maker_space");
           newConversations.push({
             zone: venue, kind: "chat", twins: twinRefs([w.twin, targetTwin]),
             lines: convo.lines, moment: convo.moment ?? null

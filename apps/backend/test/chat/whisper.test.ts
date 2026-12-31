@@ -39,6 +39,23 @@ describe("whisperToTwin: the chat box during a live persuasion", () => {
     registry.close(c.id);
   });
 
+  it("the talk was stopped but isn't cleaned up yet → a normal chat, the words are not lost", async () => {
+    const registry = new TalkRegistry();
+    const c = registry.open([memoId, senaId], memoId, senaId, false)!;
+    registry.stop(c.id);
+    expect(await whisperToTwin(userId, "how did it go?", registry, tdb.db)).toBeNull();
+    expect(c.whispers).toEqual([]);
+    registry.close(c.id);
+  });
+
+  it("a hint about someone else convincing someone is not an order", async () => {
+    const registry = new TalkRegistry();
+    const c = registry.open([memoId, senaId], memoId, senaId, false)!;
+    expect(await whisperToTwin(userId, "did anyone persuade Sena to swim before?", registry, tdb.db)).not.toBeNull();
+    expect(c.stopped).toBe(false);
+    registry.close(c.id);
+  });
+
   it("a real order ends the talk and goes on as a normal chat", async () => {
     const registry = new TalkRegistry();
     const c = registry.open([memoId, senaId], memoId, senaId, false)!;

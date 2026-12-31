@@ -294,6 +294,16 @@ describe("chat prompts: my twin is me", () => {
     expect(buildChatToolPrompt(twin, ctx, "go to the gym")).toMatch(/call the matching tool in this same turn/);
   });
 
+  it("both prompts: the twin knows its real plan, and may not make one up", () => {
+    for (const build of [buildChatPrompt, buildChatToolPrompt]) {
+      expect(build(twin, { ...ctx, plans: ["swim at THE POOL", "read at THE LIBRARY"] }, "what next?"))
+        .toContain("What you will do next: swim at THE POOL, then read at THE LIBRARY.");
+      const none = build(twin, ctx, "what next?");
+      expect(none).toContain("What you will do next: not decided yet.");
+      expect(none).toMatch(/never claim another place, activity or plan/i);
+    }
+  });
+
   it("the JSON prompt asks for first-person facts", () => {
     expect(buildChatPrompt(twin, ctx, "I have a cat")).toMatch(/first-person/);
   });

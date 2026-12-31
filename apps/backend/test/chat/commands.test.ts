@@ -488,11 +488,40 @@ describe("parseCommand: persuade (convince / persuade / ask X to …)", () => {
     expect(parseCommand("convince Sena that the gym is fun", VILLAGERS)).toEqual({ type: "persuade", targetName: "Sena", goal: "the gym is fun" });
   });
 
+  it("somebody else did the convincing: a story, not an order", () => {
+    for (const m of [
+      "Sena tried to convince Ravi to swim", "did Aiko persuade Ravi to go to the gym", "yesterday Sena asked me to ask Ravi to swim",
+      "I tried to convince Ravi to go to the gym", "Sena and Aiko will ask Ravi to dance", "he wants to convince Sena to cook pasta"
+    ]) expect(parseCommand(m, VILLAGERS), m).toBeNull();
+  });
+
+  it("…and these are still orders", () => {
+    for (const m of [
+      "I want you to convince Ravi to swim", "can you ask Ravi to swim", "go to the pool and convince Ravi to swim",
+      "find Sena at the gym, then convince Ravi to swim", "try to convince Ravi to swim", "Sena is tired. Convince Ravi to swim"
+    ]) expect(parseCommand(m, VILLAGERS), m).toEqual({ type: "persuade", targetName: "Ravi", goal: "swim" });
+  });
+
   it("plain talk stays talk; no villager or no goal → not a persuasion", () => {
     expect(parseCommand("talk to Sena", VILLAGERS)).toEqual({ type: "talk_to", targetName: "Sena" });
     expect(parseCommand("convince her to go to the cinema", VILLAGERS)).toBeNull();
     expect(parseCommand("I'm trying to convince myself to study", VILLAGERS)?.type).not.toBe("persuade");
     expect(parseCommand("convince Sena", VILLAGERS)).toEqual({ type: "talk_to", targetName: "Sena" });
+  });
+});
+
+describe("parseCommand: first names", () => {
+  const TWO = ["Pablo Ruiz", "Will Stone", "Daniel Park", "Daniel Reyes"];
+  it("a first name is enough when only one villager has it", () => {
+    expect(parseCommand("convince Pablo to swim", TWO)).toEqual({ type: "persuade", targetName: "Pablo Ruiz", goal: "swim" });
+    expect(parseCommand("go talk to pablo", TWO)).toEqual({ type: "talk_to", targetName: "Pablo Ruiz" });
+    expect(parseCommand("take Pablo to the cinema", TWO)).toMatchObject({ type: "act", action: "watch_movie", target: "Pablo Ruiz" });
+    expect(parseCommand("go talk to Pablo Ruiz", TWO)).toEqual({ type: "talk_to", targetName: "Pablo Ruiz" });
+  });
+  it("not when two share it, and an ordinary word is not a name", () => {
+    expect(parseCommand("talk to Daniel", TWO)).toBeNull();
+    expect(parseCommand("will you go to the gym", TWO)).toEqual(parseCommand("go to the gym", TWO));
+    expect(parseCommand("talk to Will", TWO)).toEqual({ type: "talk_to", targetName: "Will Stone" });
   });
 });
 

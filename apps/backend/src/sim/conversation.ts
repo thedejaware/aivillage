@@ -1,11 +1,14 @@
 import type { LlmClient, Twin } from "@aivillage/shared";
 import { labelFor, type ConversationResult } from "@aivillage/shared";
+import { bothAtLine } from "./whereabouts.js";
 
 export interface ConversePair {
   a: Twin;
   b: Twin;
   scoreAtoB: number; // current feelings A -> B
   scoreBtoA: number; // current feelings B -> A
+  /** the place they are talking at */
+  zone?: string;
   /** something A wants to tell B, as A's own news or wish ("dinner is ready") */
   message?: string | null;
 }
@@ -22,6 +25,7 @@ export function buildConversePrompt(p: ConversePair): string {
     `${b.name}: traits [${b.traits.join(", ") || "none"}], goals [${b.goals.join(", ") || "none"}].`,
     ``,
     `Current relationship: ${a.name} sees ${b.name} as a ${labelAtoB} (score ${scoreAtoB}). ${b.name} sees ${a.name} as a ${labelBtoA} (score ${scoreBtoA}).`,
+    ...(p.zone ? [bothAtLine(a.name, b.name, p.zone)] : []),
     ``,
     ...(message
       ? [`${a.name} has something to tell ${b.name}: "${message}". It is ${a.name}'s own news or wish: ${a.name} says it in the first line, in their own words, and never mentions anyone asking them to. ${b.name} reacts to it.`, ``]

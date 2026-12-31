@@ -9,7 +9,7 @@ import { DrizzleRelationshipRepository } from "../db/relationshipRepository.js";
 import { DrizzleChatRepository, type ChatMessage } from "../db/chatRepository.js";
 import { normalizeZone, isPlainQuestion, isShortOrder, parseCommand, commandAck, dishFromWords } from "./commands.js";
 import { dishNamed, orderEnergy, settled, staminaOf } from "../sim/activity.js";
-import { clearQueuedSteps } from "../sim/stepQueue.js";
+import { clearQueuedSteps, queuedSteps } from "../sim/stepQueue.js";
 import { executeCommand } from "./executeCommand.js";
 import { ownLifeLines, spokenReply } from "../agent/identity.js";
 
@@ -41,6 +41,27 @@ export interface ChatContext {
   /** the full map: everyone and where they are (twin is aware of the whole world) */
   villagers: { name: string; zone: string; feeling?: string; onTheWay?: boolean }[];
   myZone: string;
+  /** what it really does next, in order ("swim at THE POOL"); empty = nothing planned */
+  plans?: string[];
+}
+
+const at = (zone: string | null | undefined) => (zone ? ` at ${ZONE_DISPLAY[zone] ?? zone}` : "");
+
+/** The twin's real plan: the player's waiting orders, else its own to-do list. */
+function plansOf(twin: Twin, now: Date): string[] {
+  const waiting = isOrderActive(twin.order, now) ? twin.order!.next ?? [] : [];
+  if (waiting.length === 0) {
+    return queuedSteps(twin.id).map((s) => `${findAction(s.action)?.label ?? s.action}${at(s.zone)}${s.partner ? ` with ${s.partner}` : ""}`);
+  }
+  return waiting.flatMap((o) => {
+    switch (o.type) {
+      case "go": return [`go to ${ZONE_DISPLAY[o.zone] ?? o.zone}`];
+      case "talk_to": return [`talk to ${o.targetName}`];
+      case "persuade": return [`convince ${o.targetName}: ${o.goal}`];
+      case "act": return [`${findAction(o.action)?.label ?? o.label ?? o.action}${at(findAction(o.action)?.place)}${o.target ? ` with ${o.target}` : ""}`];
+      default: return [];
+    }
+  });
 }
 
 const zoneLine = (name: string) =>
@@ -71,6 +92,8 @@ function contextLines(twin: Twin, ctx: ChatContext, message: string): string[] {
     map,
     `You are ${isWalking(twin.order, new Date()) ? "on your way to" : "currently at"} ${ZONE_DISPLAY[ctx.myZone] ?? ctx.myZone}. Your energy: ${staminaOf(twin)}/100 (below ${TIRED_BELOW} you are tired and need rest).`,
     `Right now you are: ${isOrderActive(twin.order, new Date()) ? twin.order!.label : "nothing special"}.`,
+    `What you will do next: ${ctx.plans?.length ? ctx.plans.join(", then ") : "not decided yet"}.`,
+    `Stay with these facts when you speak: never claim another place, activity or plan than the ones above (what you did before is over). Something not decided is only an idea ("maybe I'll…"). Only an order you act on right now with a tool changes this.`,
     `Who is where right now:`,
     people,
     `Your recent village life:\n${life}`,
@@ -427,7 +450,8 @@ export async function chatWithTwin(
     villageMemories: memories.filter((m) => m.kind !== OWNER_FACT_KIND && m.kind !== "order").slice(0, 8),
     ownerFacts: memories.filter((m) => m.kind === OWNER_FACT_KIND).map((m) => m.content).slice(0, 8),
     villagers: others.map((t) => ({ name: t.name, zone: t.locationZone, feeling: feelingByTwinId.get(t.id), onTheWay: isWalking(t.order, now()) })),
-    myZone: twin.locationZone
+    myZone: twin.locationZone,
+    plans: plansOf(twin, now())
   };
 
   let parsed: ChatReply = { reply: "", facts: [], goal: null, command: null };

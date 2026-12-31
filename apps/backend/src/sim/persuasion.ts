@@ -15,6 +15,7 @@ import { OWNER_FACT_KIND } from "../chat/twinChat.js";
 import { applyCommand, normalizeZone } from "../chat/commands.js";
 import { dishNamed, isTiring, orderEnergy, orderOver, settled, staminaOf, withDish } from "./activity.js";
 import { setQueuedSteps } from "./stepQueue.js";
+import { bothAtLine, placeNow } from "./whereabouts.js";
 import type { TalkControl, TalkRegistry } from "./talkRegistry.js";
 
 /**
@@ -44,6 +45,8 @@ export interface PersuasionChunk {
 export interface PersuasionPromptInput {
   a: Twin;
   b: Twin;
+  /** the place they are talking at */
+  zone?: string;
   /** others coming along with A (an invitation group) */
   group: Twin[];
   goal: string | null;
@@ -86,6 +89,7 @@ export function buildPersuasionPrompt(s: PersuasionPromptInput): string {
     ``,
     `Feelings: ${A} sees ${B} as a ${labelFor(s.scoreAtoB)} (score ${s.scoreAtoB}). ${B} sees ${A} as a ${labelFor(s.scoreBtoA)} (score ${s.scoreBtoA}).`,
     `${B}'s energy: ${s.staminaB}/100${isTired(s.staminaB) ? " (tired)" : ""}. ${B} is doing now: ${s.doingB ?? "nothing special"}.`,
+    ...(s.zone ? [bothAtLine(A, B, s.zone)] : []),
     `Coming along with ${A}: ${s.group.length > 0 ? s.group.map((g) => g.name).join(", ") : "nobody else"}.`,
     ...(s.context ? [`What led to this: ${s.context}`] : []),
     ...(s.ownLifeA.length > 0 ? [``, `For ${A}:`, ...s.ownLifeA] : []),
@@ -212,6 +216,8 @@ export interface PersuasionDeps {
 
 /** Everything a finished talk adds up to. */
 export interface PersuasionTotals {
+  /** where they talked */
+  zone?: string;
   goal: string | null;
   lines: { speaker: string; text: string }[];
   outcome: PersuasionOutcome;
@@ -262,7 +268,7 @@ export async function runPersuasion(
 
   const start = now().getTime();
   const totals: PersuasionTotals = {
-    goal: req.goal, lines: [], outcome: "later", condition: null, plan: null, feeling: null,
+    zone: placeNow(target, now()), goal: req.goal, lines: [], outcome: "later", condition: null, plan: null, feeling: null,
     deltaAtoB: 0, deltaBtoA: 0, summary: null
   };
   const state = (ended: boolean, outcome: PersuasionOutcome | null): TalkStateEvent => ({
@@ -281,7 +287,7 @@ export async function runPersuasion(
     const memberIds = new Set(members.map((m) => m.id));
     const places = placeOptions(all.filter((t) => !memberIds.has(t.id)), "", t0).filter((p) => p.free >= members.length);
     const fixed = {
-      a: persuader, b: target, group, context: req.context,
+      a: persuader, b: target, zone: totals.zone, group, context: req.context,
       scoreAtoB: (await relRepo.get(persuader.id, target.id))?.score ?? 0,
       scoreBtoA: (await relRepo.get(target.id, persuader.id))?.score ?? 0,
       staminaB: staminaOf(target, t0),
@@ -353,7 +359,12 @@ export async function runPersuasion(
         }
         answered = true;
       }
-      if (waited < readMs) await wait(readMs - waited);
+      // in short waits: a new order or a closed tab ends the talk now, not after the reading time
+      while (waited < readMs && !c.stopped && deps.isWatched()) {
+        const ms = Math.min(1000, readMs - waited);
+        await wait(ms);
+        waited += ms;
+      }
     }
   } catch (e) {
     console.error("persuasion failed:", e);
@@ -512,7 +523,7 @@ export async function applyPersuasionOutcome(
   // keep the whole talk for the Talks tab; a failed save never breaks the outcome
   try {
     await new DrizzleConversationRepository(db).add({
-      zone: target.locationZone, kind: "persuade", twins: twinRefs(members), lines: r.lines, moment
+      zone: r.zone ?? target.locationZone, kind: "persuade", twins: twinRefs(members), lines: r.lines, moment
     });
   } catch (e) {
     console.error("saving the persuasion failed:", e);

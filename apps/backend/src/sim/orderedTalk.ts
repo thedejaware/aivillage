@@ -40,6 +40,8 @@ export async function talkOnArrival(actorId: string, targetId: string, llm: LlmC
   if (!actor || !target) return [];
 
   const issuedAt = actor.order?.issuedAt;
+  // they stand together where the target is
+  const zone = target.locationZone;
   let convo;
   try {
     convo = await converse(
@@ -48,6 +50,7 @@ export async function talkOnArrival(actorId: string, targetId: string, llm: LlmC
         b: target,
         scoreAtoB: (await relRepo.get(actor.id, target.id))?.score ?? 0,
         scoreBtoA: (await relRepo.get(target.id, actor.id))?.score ?? 0,
+        zone,
         // "tell Ravi dinner is ready": the message is the point of the visit
         message: actor.order?.kind === "talk_to" ? actor.order.message ?? null : null
       },
@@ -78,18 +81,18 @@ export async function talkOnArrival(actorId: string, targetId: string, llm: LlmC
   // Keep the whole talk for the Talks tab; a failed save never stops the talk.
   try {
     await new DrizzleConversationRepository(db).add({
-      zone: target.locationZone, kind: "talk", twins: twinRefs([actor, target]),
+      // a talk it started by itself is not "your order"
+      zone, kind: actor.order?.auto ? "chat" : "talk", twins: twinRefs([actor, target]),
       lines: convo.lines, moment: convo.moment ?? null
     });
   } catch (e) {
     console.error("saving the conversation failed:", e);
   }
 
-  // Both stand together where the target is.
-  const zone = DEFAULT_ZONES.find((z) => z.name === target.locationZone) ?? DEFAULT_ZONES[0];
+  const spot = DEFAULT_ZONES.find((z) => z.name === zone) ?? DEFAULT_ZONES[0];
   const positionsByTwinId = {
-    [actor.id]: { col: zone.col - 0.8, row: zone.row + 0.3 },
-    [target.id]: { col: zone.col + 0.6, row: zone.row - 0.3 }
+    [actor.id]: { col: spot.col - 0.8, row: spot.row + 0.3 },
+    [target.id]: { col: spot.col + 0.6, row: spot.row - 0.3 }
   };
   const structures = await new DrizzleStructureRepository(db).listAll();
   const idByName = new Map([[actor.name, actor.id], [target.name, target.id]]);

@@ -69,6 +69,7 @@ export function startWorldClock(opts: WorldClockOptions): WorldClock {
       const t = now().getTime();
       for (const side of SIDES) {
         if (t < due[side]!) continue;
+        if (!opts.isWatched()) break; // the tab closed during the first one: no more AI
         try {
           await opts.runMoment(side, llm, await opts.getChattiness());
         } catch (e) {

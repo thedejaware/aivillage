@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { ZONE_DISPLAY } from "@aivillage/shared";
 import type { LlmClient, TalkLinesEvent, TalkStateEvent, Twin, TwinCommand } from "@aivillage/shared";
 import { startTestDb, type TestDb } from "../db/helpers.js";
 import {
@@ -106,6 +107,13 @@ describe("buildPersuasionPrompt", () => {
     expect(p).not.toContain(`put it in "goal"`);
     expect(p).toMatch(/must end now/);
     expect(p).not.toMatch(BANNED);
+  });
+
+  it("says where they are talking", () => {
+    const p = buildPersuasionPrompt({
+      ...base, zone: "library", whispers: [], transcript: [], group: [], ownLifeA: [], ownLifeB: [], places: []
+    });
+    expect(p).toContain(`Memo and Sena are both at ${ZONE_DISPLAY.library} right now`);
   });
 
   it("a forced answer ends the talk with that outcome", () => {
@@ -274,6 +282,31 @@ describe("runPersuasion", () => {
     expect((await new DrizzleTwinRepository(tdb.db).getById(senaId))!.order ?? null).toBeNull();
   });
 
+  it("a new order while the lines are being read ends the talk at once, not after the reading time", async () => {
+    let waited = 0;
+    let id = "";
+    const { deps, registry } = setup([talk1, talkYes], {
+      onFirstChunk: (c) => { id = c.id; },
+      wait: async (ms) => { waited += ms; registry.stop(id); }
+    });
+    expect((await runPersuasion(req(), deps))?.outcome).toBe("later");
+    expect(waited).toBeLessThanOrEqual(1000);
+  });
+
+  it("the AI is told where they stand, and the talk is saved there even when a new order sends someone off", async () => {
+    const repo = new DrizzleTwinRepository(tdb.db);
+    const now = Date.now();
+    // Sena is on her way to the pool, still at the café
+    await repo.save({
+      ...(await repo.getById(senaId))!, locationZone: "pool", pose: { x: 0, z: 0, yaw: 0, zone: "maker_space" },
+      order: { kind: "go", zone: "pool", targetName: null, label: "Heading to THE POOL", issuedAt: new Date(now).toISOString(), holdUntil: new Date(now + 600_000).toISOString() }
+    });
+    const { deps, prompts, registry } = setup([talk1, talkYes], { onFirstChunk: (c) => registry.stop(c.id) });
+    await runPersuasion(req(), deps);
+    expect(prompts[0]).toContain(`are both at ${ZONE_DISPLAY.maker_space} right now`);
+    expect((await new DrizzleConversationRepository(tdb.db).recent(1))[0].zone).toBe("maker_space");
+  });
+
   it("the tab closes mid-talk: no further AI call, ends 'later', twins released", async () => {
     let watched = true;
     const { deps, prompts, registry } = setup([talk1, talkYes], {
@@ -418,7 +451,7 @@ describe("runPersuasion", () => {
       }
     );
     const res = await runPersuasion(req({ persuaderId: raviId, targetId: memoId, ownerDecides: true }), deps);
-    expect(waits.slice(1).some((ms) => ms >= 3000)).toBe(true);
+    expect(waits.slice(1).reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(3000);
     expect(res?.outcome).toBe("yes");
   });
 
@@ -559,7 +592,8 @@ describe("runPersuasion", () => {
       const repo = new DrizzleTwinRepository(tdb.db);
       const newer = { kind: "talk_to" as const, zone: "event_space", targetName: "Sena", label: "Going to tell Sena something", message: "dinner",
         issuedAt: new Date(Date.now() + 60_000).toISOString(), holdUntil: new Date(Date.now() + 600_000).toISOString() };
-      const { deps } = setup([talk1], { onFirstChunk: (c) => { c.stopped = true; }, wait: async () => { await repo.save({ ...(await repo.getById(memoId))!, order: newer }); } });
+      let talk: TalkControl | null = null;
+      const { deps } = setup([talk1], { onFirstChunk: (c) => { talk = c; }, wait: async () => { talk!.stopped = true; await repo.save({ ...(await repo.getById(memoId))!, order: newer }); } });
       await runPersuasion(req(), deps);
       expect((await orders())[0]).toEqual(newer);
     });

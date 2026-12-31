@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { ZONE_DISPLAY } from "@aivillage/shared";
 import type { Twin, LlmClient } from "@aivillage/shared";
 import { buildConversePrompt, parseConversation, converse } from "../../src/sim/conversation.js";
 
@@ -43,6 +44,13 @@ describe("buildConversePrompt", () => {
     const p = buildConversePrompt({ a: twinA, b: twinB, scoreAtoB: 10, scoreBtoA: -30 });
     expect(p).toContain("acquaintance"); // 10 -> acquaintance
     expect(p).toContain("rival");        // -30 -> rival
+  });
+
+  it("says where they are, so the talk doesn't name another place", () => {
+    const p = buildConversePrompt({ a: twinA, b: twinB, scoreAtoB: 0, scoreBtoA: 0, zone: "funfair" });
+    expect(p).toContain(`Lena and Murat are both at ${ZONE_DISPLAY.funfair} right now`);
+    expect(p).toMatch(/never speak as if they were at another place/);
+    expect(p).not.toContain(ZONE_DISPLAY.garden);
   });
 
   it("instructs the model to respond with strict JSON", () => {

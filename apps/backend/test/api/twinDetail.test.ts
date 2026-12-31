@@ -51,7 +51,7 @@ describe("twinDetail", () => {
       reputation: 7, energy: 3, popularity: 40, rank: 1, villagerCount: 3,
       orderStatus: "🚶 Heading to THE CAFÉ"
     });
-    expect(d.relationships).toEqual([{ name: "Ravi", label: expect.any(String), score: 25 }]);
+    expect(d.relationships).toEqual([{ id: raviId, name: "Ravi", label: expect.any(String), score: 25 }]);
   });
 
   it("shows energy (stamina 0–100); old rows read as 100", async () => {

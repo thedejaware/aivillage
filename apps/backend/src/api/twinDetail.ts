@@ -36,7 +36,7 @@ export async function twinDetail(
   const relationships = allRels
     .filter((r) => r.fromTwinId === twin.id && r.score !== 0 && nameOf.has(r.toTwinId))
     .sort((a, b) => b.score - a.score)
-    .map((r) => ({ name: nameOf.get(r.toTwinId)!, label: labelFor(r.score), score: r.score }));
+    .map((r) => ({ id: r.toTwinId, name: nameOf.get(r.toTwinId)!, label: labelFor(r.score), score: r.score }));
 
   const recent = (await new DrizzleMemoryRepository(db).recent(twin.id, 12))
     .filter((m) => m.kind !== OWNER_FACT_KIND)

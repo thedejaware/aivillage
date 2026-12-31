@@ -2,7 +2,8 @@
  * Integration: owner chat → the twin ACTUALLY does what it was told.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import type { LlmClient, ToolTurn } from "@aivillage/shared";
+import { ZONE_DISPLAY, type LlmClient, type ToolTurn } from "@aivillage/shared";
+import { clearQueuedSteps, setQueuedSteps } from "../../src/sim/stepQueue.js";
 import { startTestDb, type TestDb } from "../db/helpers.js";
 import { chatWithTwin, releaseTwin } from "../../src/chat/twinChat.js";
 import { CannedLlmClient } from "../../src/sim/cannedLlm.js";
@@ -40,6 +41,29 @@ afterAll(async () => {
 });
 
 const mine = async () => (await new DrizzleTwinRepository(tdb.db).getById(mineId))!;
+
+describe("chatWithTwin: the twin's real plan", () => {
+  it("its queued steps and waiting orders are in the prompt", async () => {
+    const repo = new DrizzleTwinRepository(tdb.db);
+    const before = await mine();
+    const prompts: string[] = [];
+    const brain: LlmClient = { generate: async () => "", generateWithTools: async (p) => { prompts.push(p); return { text: "", toolCalls: [{ name: "just_talk", input: { say: "Hi!" } }] }; } };
+    setQueuedSteps(mineId, [{ zone: "pool", action: "swim", partner: "Ravi", narrative: "x" }]);
+    await chatWithTwin(userId, "what will you do next?", brain, tdb.db);
+    expect(prompts[0]).toContain("What you will do next: swim at THE POOL with Ravi.");
+    clearQueuedSteps(mineId);
+    await repo.save({
+      ...before,
+      order: {
+        kind: "go", zone: "library", targetName: null, label: "Heading to THE LIBRARY", issuedAt: new Date().toISOString(),
+        holdUntil: new Date(Date.now() + 60_000).toISOString(), next: [{ type: "go", zone: "gym" }, { type: "talk_to", targetName: "Ravi" }]
+      }
+    });
+    await chatWithTwin(userId, "what will you do next?", brain, tdb.db);
+    expect(prompts[1]).toContain(`What you will do next: go to ${ZONE_DISPLAY.gym}, then talk to Ravi.`);
+    await repo.save({ ...(await mine()), order: null });
+  });
+});
 
 describe("chatWithTwin commands", () => {
   it("executes a tool call: go_to moves the twin and holds the order", async () => {
