@@ -13,7 +13,7 @@ import { MapControls } from "@react-three/drei";
 type MapControlsImpl = React.ElementRef<typeof MapControls>;
 import { LAYOUT_VERSION, type WorldState } from "@aivillage/shared";
 import { VillageSim } from "../../lib/village/sim";
-import { ISLAND_HALF } from "../../lib/village/layout";
+import { ISLAND_HALF, focusPoint } from "../../lib/village/layout";
 import { daynessAt } from "../../lib/village/clock";
 import { targetFps } from "../../lib/village/frameBudget";
 import { guardControls } from "../../lib/village/controlsGuard";
@@ -223,7 +223,7 @@ export default function VillageCanvas({
   /** fired once when a twin reaches the place its owner sent it */
   onOrderArrive?: (twinId: string, status: string, issuedAt: string | null) => void;
   /** bump `n` to glide the camera to twin `id` */
-  focusRequest?: { id: string; n: number } | null;
+  focusRequest?: { id?: string; zone?: string; n: number } | null;
   /** keeps the camera buttons clear of the inspector card */
   controlsRight?: number;
   /** auto-paused (nobody watching): draw nothing */
@@ -276,8 +276,8 @@ export default function VillageCanvas({
 
   useEffect(() => {
     if (!focusRequest) return;
-    const tw = sim.twins.get(focusRequest.id);
-    if (tw) cameraApi.current?.focus(tw.x, tw.z);
+    const p = focusPoint(focusRequest, sim.twins);
+    if (p) cameraApi.current?.focus(p.x, p.z);
   }, [sim, focusRequest]);
 
   return (

@@ -4,8 +4,9 @@
  * TopBar — WareTrack's header: brand, a search that jumps to any villager,
  * the live village clock, and the owner's twin.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { villageClock } from "../../lib/village/clock";
+import { moveActive, noResults, searchVillagers } from "../../lib/hud/search";
 import { C, FONT, Z, card, hex } from "./theme";
 
 export interface SearchItem { id: string; name: string; colorHex: number; sub: string; }
@@ -27,6 +28,9 @@ export function TopBar({
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  /** the row the arrow keys (or Tab) are on */
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
   // client-only: a server-rendered time would never match the browser's (hydration error)
   const [clock, setClock] = useState("--:--");
 
@@ -36,14 +40,14 @@ export function TopBar({
     return () => clearInterval(h);
   }, []);
 
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (q ? items.filter((i) => i.name.toLowerCase().includes(q)) : items).slice(0, 6);
-  }, [items, query]);
+  const matches = useMemo(() => searchVillagers(items, query), [items, query]);
+  const nobody = noResults(query, matches.length);
+  const current = Math.min(active, matches.length - 1);
 
   const pick = (id: string) => {
     onPick(id);
     setQuery("");
+    setActive(0);
     setOpen(false);
   };
 
@@ -67,16 +71,35 @@ export function TopBar({
         <span className="hud-topbar-brand" style={{ fontSize: 19, fontWeight: 700, letterSpacing: "-0.01em" }}>AiVillage</span>
       </div>
 
-      <div style={{ position: "relative", flex: "1 1 auto", maxWidth: 520 }}>
+      <div
+        style={{ position: "relative", flex: "1 1 auto", maxWidth: 520 }}
+        // the list stays open while Tab moves inside it, and closes once the focus is somewhere else
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return; // still choosing letters (Japanese, Chinese…)
+          const to = moveActive(e.key, active, matches.length);
+          if (to !== null) {
+            e.preventDefault(); // the cursor in the text stays where it is
+            inputRef.current?.focus();
+            setActive(open ? to : 0);
+            setOpen(true);
+          } else if (e.key === "Enter" && e.target === inputRef.current && matches[current]) pick(matches[current].id);
+          else if (e.key === "Escape") {
+            inputRef.current?.focus();
+            setOpen(false);
+          }
+        }}
+      >
         <input
+          ref={inputRef}
+          role="combobox"
+          aria-expanded={open && matches.length > 0}
+          aria-controls="villager-search-list"
+          aria-autocomplete="list"
+          aria-activedescendant={open && matches[current] ? `villager-search-${matches[current].id}` : undefined}
           value={query}
-          onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+          onChange={(e) => { setQuery(e.target.value); setActive(0); setOpen(true); }}
           onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && matches[0]) pick(matches[0].id);
-            if (e.key === "Escape") setOpen(false);
-          }}
           placeholder="Search villagers…"
           aria-label="Search villagers"
           style={{
@@ -85,16 +108,27 @@ export function TopBar({
           }}
         />
         <span style={{ position: "absolute", left: 12, top: 10, fontSize: 14, color: C.faint, pointerEvents: "none" }}>⌕</span>
+        {open && nobody && (
+          <div role="status" style={{ position: "absolute", top: 44, left: 0, right: 0, padding: "12px 14px", fontSize: 13, color: C.muted, overflowWrap: "anywhere", ...card }}>
+            {nobody}
+          </div>
+        )}
         {open && matches.length > 0 && (
-          <div style={{ position: "absolute", top: 44, left: 0, right: 0, padding: 6, ...card }}>
-            {matches.map((m) => (
+          <div id="villager-search-list" role="listbox" aria-label="Villagers" style={{ position: "absolute", top: 44, left: 0, right: 0, padding: 6, ...card }}>
+            {matches.map((m, i) => (
               <button
                 key={m.id}
+                id={`villager-search-${m.id}`}
+                type="button"
+                role="option"
+                aria-selected={i === current}
+                onFocus={() => setActive(i)}
+                onMouseEnter={() => setActive(i)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(m.id)}
                 style={{
                   width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "7px 8px", border: "none",
-                  background: "transparent", borderRadius: 8, cursor: "pointer", textAlign: "left", fontFamily: FONT
+                  background: i === current ? C.blueSoft : "transparent", borderRadius: 8, cursor: "pointer", textAlign: "left", fontFamily: FONT
                 }}
               >
                 <span style={{ width: 9, height: 9, borderRadius: 9, background: hex(m.colorHex) }} />

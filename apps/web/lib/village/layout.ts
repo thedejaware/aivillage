@@ -28,6 +28,13 @@ export function zoneCenter(zone: string): Pt {
   return tileToWorld(z.col, z.row);
 }
 
+/** Where the camera flies to: a twin (where it stands now) or a place; null when there is no such one. */
+export function focusPoint(to: { id?: string; zone?: string }, twins: ReadonlyMap<string, Pt>): Pt | null {
+  if (to.zone) return DEFAULT_ZONES.some((z) => z.name === to.zone) ? zoneCenter(to.zone) : null;
+  const tw = to.id ? twins.get(to.id) : undefined;
+  return tw ? { x: tw.x, z: tw.z } : null;
+}
+
 // ---------------- road network ----------------
 
 const C = (zone: string) => zoneCenter(zone);

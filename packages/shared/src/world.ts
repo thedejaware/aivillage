@@ -266,7 +266,7 @@ export interface TwinDetail {
   orderStatus: string | null;
   /** still walking to `zone` */
   onTheWay: boolean;
-  relationships: { name: string; label: string; score: number }[];
+  relationships: { id: string; name: string; label: string; score: number }[];
   recent: { id: string; kind: string; content: string; createdAt: string }[];
 }
 

@@ -89,7 +89,7 @@ export default function Page() {
   selectedIdRef.current = selectedId;
   const [detail, setDetail] = useState<TwinDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [focusRequest, setFocusRequest] = useState<{ id: string; n: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ id?: string; zone?: string; n: number } | null>(null);
   const autoSelected = useRef(false);
   // ---- my twin's order progress (for the tracker) ----
   const [arrivedKey, setArrivedKey] = useState("");
@@ -425,6 +425,8 @@ export default function Page() {
     if (id && focus) setFocusRequest((f) => ({ id, n: (f?.n ?? 0) + 1 }));
   }, []);
 
+  const showPlace = useCallback((zone: string) => setFocusRequest((f) => ({ zone, n: (f?.n ?? 0) + 1 })), []);
+
   const resolveApproval = async (id: string, approve: boolean) => {
     await fetch(`${API}/api/approvals/${id}/resolve`, {
       method: "POST",
@@ -533,6 +535,8 @@ export default function Page() {
           isMine={detail?.isMine ?? selectedId === myTwinId}
           onClose={() => select(null)}
           onFocus={() => selectedId && select(selectedId, true)}
+          onSelect={(id) => select(id, true)}
+          onPlace={showPlace}
           style={{ top: 80, width: INSPECTOR_WIDTH, maxHeight: "calc(100vh - 96px - 340px)", minHeight: 0 }}
         />
       )}
@@ -569,7 +573,7 @@ export default function Page() {
         )}
       </div>
 
-      <VillagerList villagers={villagers} selectedId={selectedId} onSelect={(id) => select(id, true)} talksVersion={talksVersion} />
+      <VillagerList villagers={villagers} selectedId={selectedId} onSelect={(id) => select(id, true)} onPlace={showPlace} talksVersion={talksVersion} />
 
       {/* ---- auto-pause: nobody watching → no AI spending ---- */}
       {paused && (

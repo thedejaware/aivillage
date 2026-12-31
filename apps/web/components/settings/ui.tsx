@@ -349,7 +349,9 @@ export function Modal({
       style={{
         position: "fixed", inset: 0, zIndex: 100, background: "rgba(20,32,56,0.38)",
         display: "flex", alignItems: "flex-start", justifyContent: "center",
-        padding: "max(16px, 4vh) 16px", overflowY: "auto"
+        padding: "max(16px, 4vh) 16px", overflowY: "auto",
+        // a sticky row inside sits at the window's edge, not above this outer padding
+        ["--av-stick" as string]: "calc(-1 * max(16px, 4vh))"
       }}
     >
       <div

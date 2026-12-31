@@ -261,7 +261,13 @@ export default function AvatarBuilder({ initial, role, submitLabel, onSubmit, on
 
           {error && <Notice tone="error">{error}</Notice>}
 
-          <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap" }}>
+          {/* always in view on a low window */}
+          <div
+            style={{
+              display: "flex", gap: 10, justifyContent: "flex-end", alignItems: "center", flexWrap: "wrap",
+              position: "sticky", bottom: "var(--av-stick, 0px)", zIndex: 2, background: "#fff", padding: "10px 0"
+            }}
+          >
             {tab !== "about" && (
               <span style={{ ...helpText, fontSize: 13, marginRight: "auto" }}>
                 Tip: add a personality in <button type="button" className="av-link av-focus" onClick={() => openTab("about")}>About</button>.

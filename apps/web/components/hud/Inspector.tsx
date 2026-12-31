@@ -19,6 +19,9 @@ const CSS = `
 .hud-info:hover .hud-tip, .hud-info:focus .hud-tip { display: block; }
 @keyframes hud-charge { from { background-position: 0 0 } to { background-position: 14px 0 } }
 .hud-charging { background-image: linear-gradient(135deg, rgba(255,255,255,0.35) 25%, transparent 25%, transparent 50%, rgba(255,255,255,0.35) 50%, rgba(255,255,255,0.35) 75%, transparent 75%); background-size: 14px 14px; animation: hud-charge 0.9s linear infinite; }
+.hud-link { background: none; border: none; padding: 0; margin: 0; cursor: pointer; font: inherit; color: inherit; text-align: inherit; }
+.hud-link:hover { color: ${C.blue}; text-decoration: underline; }
+.hud-link:focus-visible { outline: 2px solid ${C.blue}; outline-offset: 2px; border-radius: 3px; }
 @media (max-width: 759px) {
   .hud-inspector { width: calc(100vw - 32px); max-height: 46vh !important; }
 }
@@ -101,6 +104,8 @@ export function Inspector({
   isMine,
   onClose,
   onFocus,
+  onSelect,
+  onPlace,
   style
 }: {
   detail: TwinDetail | null;
@@ -108,6 +113,10 @@ export function Inspector({
   isMine: boolean;
   onClose: () => void;
   onFocus: () => void;
+  /** open another villager's profile */
+  onSelect: (id: string) => void;
+  /** show a place on the map */
+  onPlace: (zone: string) => void;
   style?: CSSProperties;
 }) {
   // the energy bar moves on its own while an activity changes energy (one point at a time)
@@ -180,7 +189,9 @@ export function Inspector({
             {place && <span style={{ fontSize: 12, color: C.muted }}>{near} {place}</span>}
           </div>
 
-          {place && <Row label={detail.onTheWay ? "Going to" : "Location"}>{placeEmoji ? `${placeEmoji} ` : ""}{place}</Row>}
+          {place && <Row label={detail.onTheWay ? "Going to" : "Location"}>
+            <button type="button" className="hud-link" onClick={() => onPlace(detail.zone)} title={`Show ${place} on the map`}>{placeEmoji ? `${placeEmoji} ` : ""}{place}</button>
+          </Row>}
           <Row label="Popularity" info={popularityTip(detail.name)}>
             {popularityText(detail.rank, detail.villagerCount)}
           </Row>
@@ -210,8 +221,8 @@ export function Inspector({
             <Section title="Friends & rivals">
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {detail.relationships.map((r) => (
-                  <div key={r.name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <span style={{ fontSize: 13, color: C.text }}>{r.name}</span>
+                  <div key={r.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <button type="button" className="hud-link" onClick={() => onSelect(r.id)} title={`Open ${r.name}'s profile`} style={{ fontSize: 13 }}>{r.name}</button>
                     <span style={pill(relTone(r.label))}>{r.label}</span>
                   </div>
                 ))}

@@ -47,12 +47,15 @@ export function VillagerList({
   villagers,
   selectedId,
   onSelect,
+  onPlace,
   talksVersion = 0,
   style
 }: {
   villagers: VillagerRow[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /** show a place on the map */
+  onPlace: (zone: string) => void;
   /** bumped by the page each time new frames (and maybe a new talk) arrive */
   talksVersion?: number;
   style?: CSSProperties;
@@ -229,7 +232,17 @@ export function VillagerList({
             )
           ) : (
             venues.map((z) => (
-              <div key={z.zone} style={{ minHeight: ROW_H, display: "flex", alignItems: "center", gap: 10, padding: "6px 16px" }}>
+              <button
+                key={z.zone}
+                type="button"
+                className="hud-vrow"
+                onClick={() => onPlace(z.zone)}
+                title={`Show ${z.label} on the map`}
+                style={{
+                  width: "100%", minHeight: ROW_H, display: "flex", alignItems: "center", gap: 10, padding: "6px 16px",
+                  border: "none", cursor: "pointer", textAlign: "left", background: "transparent", fontFamily: FONT, color: C.text
+                }}
+              >
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: 13, fontWeight: 600 }}>{z.emoji} {z.label}</span>
                   <span style={{ display: "block", fontSize: 11.5, color: C.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -237,7 +250,7 @@ export function VillagerList({
                   </span>
                 </span>
                 <span style={pill(z.count > 0 ? "blue" : "grey")}>{z.count} here</span>
-              </div>
+              </button>
             ))
           )}
         </div>
