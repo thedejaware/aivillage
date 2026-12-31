@@ -496,9 +496,20 @@ describe("parseCommand: persuade (convince / persuade / ask X to …)", () => {
   });
 });
 
+describe("stay while walking", () => {
+  it("stays where the body is, not where it was going", () => {
+    const now = new Date();
+    const walking = { id: "t", name: "Memo", stamina: 100, locationZone: "pool", pose: { x: 0, z: 0, yaw: 0, zone: "maker_space" },
+      order: { kind: "go", zone: "pool", targetName: null, label: "", issuedAt: now.toISOString(), holdUntil: new Date(now.getTime() + 60_000).toISOString() } } as unknown as Twin;
+    expect(applyCommand(walking, { type: "stay" }, [walking], now).twin).toMatchObject({ locationZone: "maker_space", order: { zone: "maker_space" } });
+  });
+});
+
 describe("isPlainQuestion: a question is only talk", () => {
   it.each([
     "what are you doing now?", "what are you doing", "where is Sena?", "why are you stretching?", "how was the movie?",
+    "Did Pablo agree to go to the garden? Where are you both now?", "Who is your closest friend in the village? Just answer; don't move.",
+    "Are you in the garden now? Just answer; please do not move.", "Did Ravi accept or decline your coffee invitation? Just answer without moving.",
     "did you go to the gym?", "have you talked to Sena?", "are you tired?", "is Sena swimming?", "do you like to sing?", "What's up?"
   ])("%s", (m) => expect(isPlainQuestion(m)).toBe(true));
 

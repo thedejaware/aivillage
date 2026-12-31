@@ -31,4 +31,6 @@ export interface ConversationResult {
   deltaBtoA: number;
   /** one-line drama summary when something notable happened, else null */
   moment: string | null;
+  /** one line for both memories: what it was about and how it ended (null when the AI left it out) */
+  summary?: string | null;
 }

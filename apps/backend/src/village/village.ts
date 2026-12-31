@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, or } from "drizzle-orm";
 import {
-  MAX_TWINS, validateAppearance, DAILY_ENERGY, MAX_STAMINA, LAYOUT_VERSION, DEFAULT_ZONES,
+  MAX_TWINS, validateAppearance, DAILY_ENERGY, MAX_STAMINA, isOrderActive, LAYOUT_VERSION, DEFAULT_ZONES,
   type Appearance, type Twin, type TwinRole, type TwinSummary, type VillageInfo
 } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
@@ -191,6 +191,7 @@ export async function savePoses(db: DB, poses: { id: string; x: number; z: numbe
   const repo = new DrizzleTwinRepository(db);
   const byId = new Map((await repo.listAll()).map((t) => [t.id, t]));
   const known = new Set(DEFAULT_ZONES.map((z) => z.name));
+  const now = new Date();
   const finite = (n: unknown) => typeof n === "number" && Number.isFinite(n);
   for (const p of poses) {
     const t = byId.get(p.id);
@@ -198,7 +199,8 @@ export async function savePoses(db: DB, poses: { id: string; x: number; z: numbe
     const zone = known.has(p.zone) ? p.zone : t.locationZone;
     await db
       .update(twins)
-      .set({ pose: { x: p.x, z: p.z, yaw: p.yaw, zone, layout: LAYOUT_VERSION }, locationZone: zone })
+      // under an order the venue is the order's: walking past another one doesn't change it
+      .set({ pose: { x: p.x, z: p.z, yaw: p.yaw, zone, layout: LAYOUT_VERSION }, ...(isOrderActive(t.order, now) ? {} : { locationZone: zone }) })
       .where(eq(twins.id, t.id));
   }
 }

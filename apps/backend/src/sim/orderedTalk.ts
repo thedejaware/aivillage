@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { toWorldState, DEFAULT_ZONES, type LlmClient, type WorldState } from "@aivillage/shared";
+import { captionMs, toWorldState, DEFAULT_ZONES, type LlmClient, type OwnerOrder, type WorldState } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
 import { getDb } from "../db/appDb.js";
 import { DrizzleTwinRepository } from "../db/twinRepository.js";
@@ -8,6 +8,18 @@ import { DrizzleMemoryRepository } from "../db/memoryRepository.js";
 import { DrizzleRelationshipRepository } from "../db/relationshipRepository.js";
 import { DrizzleConversationRepository, twinRefs } from "../db/conversationRepository.js";
 import { converse } from "./conversation.js";
+import { orderOver } from "./activity.js";
+
+/**
+ * The walk over to a talk is over (at `until`). With `issuedAt` only that very
+ * order: one the player gave meanwhile stays.
+ */
+export async function endTalkOrder(db: DB, twinId: string, now: Date, opts: { issuedAt?: string; until?: Date } = {}): Promise<void> {
+  const repo = new DrizzleTwinRepository(db);
+  const t = await repo.getById(twinId);
+  if (t?.order?.kind !== "talk_to" || (opts.issuedAt && t.order.issuedAt !== opts.issuedAt)) return;
+  await repo.save(orderOver(t, now, opts.until));
+}
 
 /**
  * The owner said "talk to Ravi": once the twin has walked over, they really
@@ -27,6 +39,7 @@ export async function talkOnArrival(actorId: string, targetId: string, llm: LlmC
   const target = all.find((t) => t.id === targetId);
   if (!actor || !target) return [];
 
+  const issuedAt = actor.order?.issuedAt;
   let convo;
   try {
     convo = await converse(
@@ -42,12 +55,19 @@ export async function talkOnArrival(actorId: string, targetId: string, llm: LlmC
     );
   } catch (e) {
     console.error("ordered conversation failed:", e);
+    await endTalkOrder(db, actor.id, new Date(), { issuedAt });
     return [];
   }
 
   await relRepo.applyDelta(actor.id, target.id, convo.deltaAtoB);
   await relRepo.applyDelta(target.id, actor.id, convo.deltaBtoA);
-  const summary = convo.moment ?? `${actor.name} went to talk to ${target.name}: "${convo.lines[0].text}"`;
+  // they stand together until the last line has been read
+  const readMs = convo.lines.reduce((sum, l) => sum + captionMs(l.text), 0);
+  await endTalkOrder(db, actor.id, new Date(), { issuedAt, until: new Date(Date.now() + readMs) });
+  const answer = [...convo.lines].reverse().find((l) => l.speaker === target.name);
+  const told = convo.summary ??
+    `${actor.name} went to talk to ${target.name}: "${convo.lines[0].text}"${answer ? ` ${target.name}: "${answer.text}"` : ""}`;
+  const summary = convo.summary ? told : convo.moment ?? told;
   for (const twinId of [actor.id, target.id]) {
     await memRepo.append({
       id: randomUUID(), twinId, kind: "chat", content: summary,
@@ -99,6 +119,10 @@ export interface PendingTalk {
   /** persuade: the target is the player's twin and the player answers with the card */
   ownerDecides?: boolean;
 }
+
+/** The talk a talk_to order leads to. */
+export const talkOf = (order: OwnerOrder, targetId: string): PendingTalk =>
+  order.goal ? { targetId, kind: "persuade", goal: order.goal } : { targetId, kind: "talk" };
 
 /**
  * A talk waits for the twin to actually arrive: a client reports arrival; a

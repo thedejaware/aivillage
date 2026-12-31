@@ -1,5 +1,5 @@
 import {
-  colorForId, isOrderActive, MAX_STAMINA, labelFor, orderStatus, ZONE_DISPLAY,
+  colorForId, isOrderActive, isWalking, MAX_STAMINA, labelFor, orderStatus, ZONE_DISPLAY,
   type TwinDetail
 } from "@aivillage/shared";
 import { energyPlanOf } from "@aivillage/shared";
@@ -62,7 +62,8 @@ export async function twinDetail(
     popularity: pop.get(twin.id) ?? 0,
     rank: ranked.findIndex((t) => t.id === twin.id) + 1,
     villagerCount: twins.length,
-    orderStatus: order ? orderStatus(order, false) : null,
+    orderStatus: order ? orderStatus(order, Boolean(order.arrivedAt)) : null,
+    onTheWay: isWalking(order, now),
     relationships,
     recent
   };

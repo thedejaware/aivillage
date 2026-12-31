@@ -140,7 +140,7 @@ describe("buildChatTools", () => {
   const byName = new Map(tools.map((t) => [t.name, t]));
 
   it("offers every action the twin can take", () => {
-    expect([...byName.keys()].sort()).toEqual(["be_free", "do_action", "go_to", "just_talk", "persuade", "remember_fact", "set_goal", "stay_here", "talk_to"]);
+    expect([...byName.keys()].sort()).toEqual(["be_free", "do_action", "go_to", "invite_along", "just_talk", "persuade", "remember_fact", "set_goal", "stay_here", "talk_to"]);
   });
   it("go_to only accepts real venues", () => {
     const place = (byName.get("go_to")!.input_schema as unknown as { properties: { place: { enum: string[] } } }).properties.place;
@@ -340,5 +340,42 @@ describe("spokenReply: only what the twin says to the player", () => {
   });
   it("without an order only the narrating sentences go", () => {
     expect(spokenReply("Memo", "The real Memo is asking about my day. I had a great swim!", false)).toBe("I had a great swim!");
+  });
+});
+
+describe("two orders in one message", () => {
+  const v = ["Ravi", "Aiko"];
+  const turn = (...toolCalls: { name: string; input: Record<string, unknown> }[]) => parseToolTurn({ text: "", toolCalls }, v);
+
+  it("both are kept, in order", () => {
+    expect(turn({ name: "go_to", input: { place: "library" } }, { name: "talk_to", input: { name: "Ravi" } }))
+      .toMatchObject({ command: { type: "go", zone: "library" }, next: [{ type: "talk_to", targetName: "Ravi" }] });
+  });
+  it("the prompt asks for a call for each thing, in order", () => {
+    const p = buildChatToolPrompt(twin, { history: [], villageMemories: [], ownerFacts: [], villagers: [], myZone: "plaza" }, "hi");
+    expect(p).toMatch(/several things one after another.*one tool for each.*in that order/i);
+  });
+  it("walking there is part of doing it there: one order", () => {
+    const out = turn({ name: "go_to", input: { place: "cinema" } }, { name: "do_action", input: { action: "watch_movie" } });
+    expect(out.command).toMatchObject({ type: "act", action: "watch_movie" });
+    expect(out.next).toBeUndefined();
+  });
+  it("invite_along: ask them, with the trip kept for a no", () => {
+    expect(turn({ name: "invite_along", input: { name: "Aiko", place: "garden" } }, { name: "go_to", input: { place: "garden" } })).toMatchObject({
+      command: { type: "persuade", targetName: "Aiko", goal: "go to THE GARDEN together", trip: { type: "go", zone: "garden" } }
+    });
+    expect(turn({ name: "invite_along", input: { name: "Ravi", place: "maker_space", action: "drink_coffee" } }).command)
+      .toMatchObject({ type: "persuade", trip: { type: "act", action: "drink_coffee", target: null } });
+    expect(turn({ name: "invite_along", input: { name: "Nobody", place: "garden" } }).command).toEqual({ type: "go", zone: "garden" });
+  });
+  it("cooking together keeps its own way (the dish rides on it)", () => {
+    expect(turn({ name: "invite_along", input: { name: "Ravi", place: "kitchen", action: "cook" } }).command).toEqual({ type: "act", action: "cook", target: "Ravi" });
+  });
+  it("'say' is for the player, not for the villager", () => {
+    for (const t of buildChatTools(v)) expect((t.input_schema.properties.say as { description: string }).description).toMatch(/person writing to you.*never to a villager/);
+  });
+  it("just_talk alone is marked as only talk", () => {
+    expect(turn({ name: "just_talk", input: { say: "Hi!" } }).talkOnly).toBe(true);
+    expect(turn({ name: "go_to", input: { place: "gym" } }, { name: "just_talk", input: { say: "Hi!" } }).talkOnly).toBeUndefined();
   });
 });

@@ -4,7 +4,7 @@
  * nobody watches.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
-import { PLACES, actHoldMs, findAction, kitchenEnergyPhases, type Chattiness, type LlmClient, type OwnerOrder } from "@aivillage/shared";
+import { PLACES, actHoldMs, findAction, kitchenEnergyPhases, type Chattiness, type LlmClient, type OwnerOrder, type TwinCommand } from "@aivillage/shared";
 import { startTestDb, type TestDb } from "../db/helpers.js";
 import { startNextStepLoop } from "../../src/sim/nextStepLoop.js";
 import { claimTwins, releaseTwins } from "../../src/sim/twinLocks.js";
@@ -352,5 +352,33 @@ describe("to-do list mode: one AI call plans several activities", () => {
     await l.tick();
     l.stop();
     expect(queuedSteps(id)).toEqual([]);
+  });
+});
+
+describe("orders waiting behind another one", () => {
+  const done = (next: TwinCommand[]): OwnerOrder => ({ ...order("library", false, -1), next });
+  const orderOf = async (id: string) => (await new DrizzleTwinRepository(tdb.db).getById(id))!.order;
+
+  it("when the first is over the next starts, as the player's own order", async () => {
+    const id = await addTwin("Memo", { main: true, order: done([{ type: "go", zone: "garden" }, { type: "go", zone: "pool" }]) });
+    const llm = fakeLlm({});
+    expect(await loop({ llm }).tick()).toBe(1);
+    expect(await orderOf(id)).toMatchObject({ kind: "go", zone: "garden", next: [{ type: "go", zone: "pool" }] });
+    expect((await orderOf(id))!.auto).toBeUndefined();
+    expect(llm.generate).not.toHaveBeenCalled();
+  });
+  it("a waiting talk is handed over to start on arrival", async () => {
+    await addTwin("Memo", { main: true, order: done([{ type: "talk_to", targetName: "Ravi", message: "dinner" }]) });
+    const ravi = await addTwin("Ravi", { order: order("pool", true) });
+    const onTalk = vi.fn();
+    const l = startNextStepLoop({ emitWorld: () => {}, isWatched: () => true, getLlm: async () => null, getChattiness: async () => "calm", db: tdb.db, now: () => T0, onTalk });
+    await l.tick();
+    l.stop();
+    expect(onTalk).toHaveBeenCalledWith(expect.any(String), { targetId: ravi, kind: "talk" });
+  });
+  it("one that can't be done is skipped", async () => {
+    const id = await addTwin("Memo", { main: true, order: done([{ type: "talk_to", targetName: "Nobody" }, { type: "go", zone: "garden" }]) });
+    await loop({ llm: null }).tick();
+    expect(await orderOf(id)).toMatchObject({ kind: "go", zone: "garden" });
   });
 });

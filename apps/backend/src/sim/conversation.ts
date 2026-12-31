@@ -30,8 +30,9 @@ export function buildConversePrompt(p: ConversePair): string {
     `- deltaAtoB: integer in [-20,20] — how much ${a.name}'s feelings toward ${b.name} shift (most chats ±1..6; big only for conflict/bonding).`,
     `- deltaBtoA: integer in [-20,20] — how much ${b.name}'s feelings toward ${a.name} shift.`,
     `- moment: a one-line drama summary if something notable happened (new friendship, confrontation, confession, betrayal), otherwise null.`,
+    `- summary: one third-person sentence both will remember: what it was about and how it ended (any yes, no or promise).`,
     ``,
-    `Respond ONLY with strict JSON: {"lines":[{"speaker":"<name>","text":"..."}],"deltaAtoB":n,"deltaBtoA":n,"moment":"..."|null}.`,
+    `Respond ONLY with strict JSON: {"lines":[{"speaker":"<name>","text":"..."}],"deltaAtoB":n,"deltaBtoA":n,"moment":"..."|null,"summary":"..."}.`,
   ].join("\n");
 }
 
@@ -48,6 +49,7 @@ export function parseConversation(raw: string, aName: string, bName: string): Co
     deltaAtoB?: unknown;
     deltaBtoA?: unknown;
     moment?: unknown;
+    summary?: unknown;
   };
 
   if (!Array.isArray(obj.lines) || obj.lines.length === 0) {
@@ -74,7 +76,9 @@ export function parseConversation(raw: string, aName: string, bName: string): Co
   const deltaBtoA = clampDelta(obj.deltaBtoA);
   const moment = typeof obj.moment === "string" && obj.moment.length > 0 ? obj.moment : null;
 
-  return { lines, deltaAtoB, deltaBtoA, moment };
+  const summary = typeof obj.summary === "string" && obj.summary.trim() ? obj.summary.trim() : null;
+
+  return { lines, deltaAtoB, deltaBtoA, moment, ...(summary ? { summary } : {}) };
 }
 
 export async function converse(p: ConversePair, llm: LlmClient): Promise<ConversationResult> {

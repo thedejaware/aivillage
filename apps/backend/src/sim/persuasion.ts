@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   INVITE_ANSWER_MS, PERSUASION_MAX_CALLS, PERSUASION_MAX_MS, TIRED_BELOW,
   actHoldMs, captionMs, findAction, isMainTwin, isOrderActive, isTired, labelFor, outcomeLine, placeOf, resolveAction,
-  type LlmClient, type OwnerOrder, type PersuasionOutcome, type TalkLinesEvent, type TalkStateEvent, type Twin
+  type LlmClient, type OwnerOrder, type PersuasionOutcome, type TalkLinesEvent, type TalkStateEvent, type Twin, type TwinCommand
 } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
 import { DrizzleTwinRepository } from "../db/twinRepository.js";
@@ -12,8 +12,8 @@ import { DrizzleConversationRepository, twinRefs } from "../db/conversationRepos
 import { placeOptions, type NextStep, type PlaceOption } from "../agent/nextStepPlanner.js";
 import { ownLifeLines } from "../agent/identity.js";
 import { OWNER_FACT_KIND } from "../chat/twinChat.js";
-import { normalizeZone } from "../chat/commands.js";
-import { dishNamed, isTiring, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
+import { applyCommand, normalizeZone } from "../chat/commands.js";
+import { dishNamed, isTiring, orderEnergy, orderOver, settled, staminaOf, withDish } from "./activity.js";
 import { setQueuedSteps } from "./stepQueue.js";
 import type { TalkControl, TalkRegistry } from "./talkRegistry.js";
 
@@ -241,7 +241,10 @@ export async function runPersuasion(
   const persuader = all.find((t) => t.id === req.persuaderId);
   const target = all.find((t) => t.id === req.targetId);
   if (!persuader || !target || persuader.id === target.id) {
-    if (persuader) await freeWalkers(db, [persuader], [target?.name ?? ""], now());
+    if (persuader) {
+      await goAlone(db, persuader.id, now());
+      await freeWalkers(db, [persuader], [target?.name ?? ""], now());
+    }
     return null;
   }
   const group = req.groupIds.flatMap((id) => {
@@ -252,6 +255,7 @@ export async function runPersuasion(
 
   const c = deps.registry.open(members.map((m) => m.id), persuader.id, target.id, req.ownerDecides);
   if (!c) {
+    await goAlone(db, persuader.id, now());
     await freeWalkers(db, [persuader], [target.name], now()); // the other one is busy talking: no talk now
     return null;
   }
@@ -357,15 +361,16 @@ export async function runPersuasion(
   }
 
   try {
+    if (!c.stopped && totals.outcome !== "yes" && totals.outcome !== "condition") await goAlone(db, persuader.id, now());
     if (totals.lines.length === 0) {
-      await freeWalkers(db, members, members.map((m) => m.name), now()); // nothing was said: the walk over is over
+      await freeWalkers(db, members, members.map((m) => m.name), now(), start); // nothing was said: the walk over is over
     } else {
       const fresh = await new DrizzleTwinRepository(db).listAll();
       const pick = (t: Twin) => fresh.find((x) => x.id === t.id);
       const p = pick(persuader);
       const tg = pick(target);
       if (p && tg) {
-        await applyPersuasionOutcome(db, totals, p, tg, group.flatMap((g) => pick(g) ?? []), now());
+        await applyPersuasionOutcome(db, totals, p, tg, group.flatMap((g) => pick(g) ?? []), now(), start);
         await deps.emitWorld();
       }
     }
@@ -397,14 +402,37 @@ function stepOrder(who: Twin, step: NextStep, partnerName: string | null, now: D
   };
 }
 
-/** End the walk-over-to-talk order (talk_to someone in `names`) of these twins, read fresh. */
-async function freeWalkers(db: DB, twins: Twin[], names: string[], now: Date): Promise<void> {
+/** "Take Sena to the garden", and she won't come: the twin goes there alone. */
+async function goAlone(db: DB, twinId: string, now: Date): Promise<void> {
+  const repo = new DrizzleTwinRepository(db);
+  const all = await repo.listAll();
+  const t = all.find((x) => x.id === twinId);
+  if (t?.order?.kind !== "talk_to" || !t.order.trip) return;
+  const { next } = t.order;
+  const applied = applyCommand({ ...t, order: null }, t.order.trip, all, now);
+  if (!applied.changed || !applied.twin.order) return;
+  await repo.save({ ...applied.twin, order: { ...applied.twin.order, ...(next ? { next } : {}) } });
+}
+
+/** The place and activity of a trip, as a plan. */
+function planFromTrip(trip: TwinCommand | undefined): NextStep[] | null {
+  const action = trip?.type === "act" ? findAction(trip.action) : null;
+  const place = placeOf(trip?.type === "go" ? trip.zone : action?.place);
+  return place ? [{ zone: place.zone, action: action?.id ?? place.mainAction, partner: null, narrative: "" }] : null;
+}
+
+/**
+ * End the walk-over-to-talk order (talk_to someone in `names`) of these twins, read
+ * fresh. One given after the talk began (`since`) is the player's newer word: it stays.
+ */
+async function freeWalkers(db: DB, twins: Twin[], names: string[], now: Date, since = Infinity): Promise<void> {
   const repo = new DrizzleTwinRepository(db);
   const fresh = await repo.listAll();
   for (const t of twins) {
     const f = fresh.find((x) => x.id === t.id);
     if (f?.order?.kind !== "talk_to" || !names.some((n) => same(n, f.order!.targetName ?? ""))) continue;
-    await repo.save({ ...settled(f, now), order: null });
+    if (Date.parse(f.order.issuedAt) > since) continue;
+    await repo.save(orderOver(f, now));
   }
 }
 
@@ -422,7 +450,7 @@ const SLEEP_STEP: NextStep = { zone: "home", action: "sleep", partner: null, nar
  * shifts A↔B feelings, leaves a memory for everyone and saves the talk.
  */
 export async function applyPersuasionOutcome(
-  db: DB, r: PersuasionTotals, persuader: Twin, target: Twin, group: Twin[], now: Date
+  db: DB, r: PersuasionTotals, persuader: Twin, target: Twin, group: Twin[], now: Date, since?: number
 ): Promise<void> {
   const repo = new DrizzleTwinRepository(db);
   const memRepo = new DrizzleMemoryRepository(db);
@@ -433,7 +461,9 @@ export async function applyPersuasionOutcome(
 
   const agreed = r.outcome === "yes" || r.outcome === "condition";
   // the AI may agree without writing a plan: go where the goal names ("go to the cinema with me")
-  const planned = r.plan && r.plan.length > 0 ? r.plan : agreed && !r.feeling ? planFromGoal(r.goal) : null;
+  // a trip the player asked for goes where the player said
+  const planned = planFromTrip(persuader.order?.trip) ??
+    (r.plan && r.plan.length > 0 ? r.plan : agreed && !r.feeling ? planFromGoal(r.goal) : null);
   /** members who got a new order now (the others' trip to the talk is over) */
   const moved = new Set<string>();
   if (agreed && planned) {
@@ -455,14 +485,14 @@ export async function applyPersuasionOutcome(
       }
       const next = stepOrder(m, plan[0], partner, now);
       if (!next) continue;
-      await repo.save({ ...settled(m, now), locationZone: plan[0].zone, order: next });
+      await repo.save({ ...settled(m, now), locationZone: plan[0].zone, order: { ...next, ...(order?.kind === "talk_to" && order.next ? { next: order.next } : {}) } });
       moved.add(m.id);
       setQueuedSteps(m.id, plan.slice(1));
     }
   }
 
   // the walk over to talk is done: whoever came for the talk is free again
-  await freeWalkers(db, members.filter((m) => !moved.has(m.id)), members.map((m) => m.name), now);
+  await freeWalkers(db, members.filter((m) => !moved.has(m.id)), members.map((m) => m.name), now, since);
 
   if (r.outcome === "yes" && r.feeling) {
     const toward = (await repo.listAll()).find((t) => t.id !== target.id && same(t.name, r.feeling!.toward));
@@ -476,7 +506,7 @@ export async function applyPersuasionOutcome(
   if (r.deltaBtoA !== 0) await relRepo.applyDelta(target.id, persuader.id, r.deltaBtoA);
 
   const moment = outcomeLine(target.name, r.outcome, r.condition);
-  const what = r.summary ?? (r.goal ? `${persuader.name} tried to convince ${target.name} to ${r.goal}.` : `${persuader.name} tried to convince ${target.name}.`);
+  const what = r.summary ?? (r.goal ? `${persuader.name} tried to convince ${target.name} to ${r.goal}` : `${persuader.name} tried to convince ${target.name}`) + (r.summary ? "" : `: ${moment.replace(/^\P{L}+/u, "")}.`);
   for (const m of members) await remember(m.id, what);
 
   // keep the whole talk for the Talks tab; a failed save never breaks the outcome

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { DEFAULT_ZONES, colorForId } from "@aivillage/shared";
+import { DEFAULT_ZONES, colorForId, type OwnerOrder } from "@aivillage/shared";
 import { startTestDb, type TestDb } from "../db/helpers.js";
 import { CannedLlmClient } from "../../src/sim/cannedLlm.js";
 import { talkOnArrival } from "../../src/sim/orderedTalk.js";
@@ -103,5 +103,51 @@ describe("talkOnArrival: 'tell Ravi …'", () => {
     const prompts: string[] = [];
     await talkOnArrival(memoId, raviId, { generate: async (p: string) => { prompts.push(p); return convo; } }, tdb.db);
     expect(prompts[0]).toContain("dinner is ready");
+  });
+});
+
+describe("talkOnArrival: the talk is over", () => {
+  const walk = (extra: Partial<OwnerOrder> = {}): OwnerOrder => ({
+    kind: "talk_to", zone: "event_space", targetName: "Ravi", label: "Going to talk to Ravi",
+    issuedAt: new Date().toISOString(), holdUntil: new Date(Date.now() + 600_000).toISOString(), ...extra
+  });
+  const give = async (order: OwnerOrder) => {
+    const repo = new DrizzleTwinRepository(tdb.db);
+    await repo.save({ ...(await repo.getById(memoId))!, order });
+  };
+  const orderNow = async () => (await new DrizzleTwinRepository(tdb.db).getById(memoId))!.order;
+
+  it("the order lasts only while the lines are read", async () => {
+    await give(walk());
+    await talkOnArrival(memoId, raviId, new CannedLlmClient([convo]), tdb.db);
+    const left = Date.parse((await orderNow())!.holdUntil) - Date.now();
+    expect(left).toBeGreaterThan(3_000);
+    expect(left).toBeLessThan(60_000);
+  });
+  it("a failed talk ends it at once", async () => {
+    await give(walk());
+    await talkOnArrival(memoId, raviId, new CannedLlmClient(["not json"]), tdb.db);
+    expect(await orderNow()).toBeNull();
+  });
+  it("a new order given while the AI was writing is kept", async () => {
+    await give(walk());
+    const newer = walk({ kind: "go", zone: "gym", targetName: null, label: "Heading to THE GYM", issuedAt: new Date(Date.now() + 5).toISOString() });
+    await talkOnArrival(memoId, raviId, { generate: async () => { await give(newer); return convo; } }, tdb.db);
+    expect(await orderNow()).toEqual(newer);
+  });
+  it("an order waiting behind the talk survives it", async () => {
+    await give(walk({ next: [{ type: "go", zone: "garden" }] }));
+    await talkOnArrival(memoId, raviId, new CannedLlmClient(["not json"]), tdb.db);
+    const o = (await orderNow())!;
+    expect(o.next).toEqual([{ type: "go", zone: "garden" }]);
+    expect(Date.parse(o.holdUntil)).toBeLessThanOrEqual(Date.now());
+  });
+  it("both remember how it ended, not only the first line", async () => {
+    const mem = new DrizzleMemoryRepository(tdb.db);
+    const no = { lines: [{ speaker: "Memo", text: "Coffee?" }, { speaker: "Ravi", text: "Maybe next time." }], deltaAtoB: 0, deltaBtoA: 0, moment: null };
+    await talkOnArrival(memoId, raviId, new CannedLlmClient([JSON.stringify(no)]), tdb.db);
+    expect((await mem.recent(memoId, 1))[0].content).toContain("Maybe next time.");
+    await talkOnArrival(memoId, raviId, new CannedLlmClient([JSON.stringify({ ...no, summary: "Memo asked Ravi for coffee; Ravi said no." })]), tdb.db);
+    expect((await mem.recent(raviId, 1))[0].content).toBe("Memo asked Ravi for coffee; Ravi said no.");
   });
 });

@@ -8,7 +8,7 @@ import { runDay } from "../sim/runDay.js";
 import { startWorldClock } from "../sim/worldClock.js";
 import { startNextStepLoop } from "../sim/nextStepLoop.js";
 import { chatWithTwin, chatHistory, releaseTwin } from "../chat/twinChat.js";
-import { talkOnArrival, TalkScheduler, type PendingTalk } from "../sim/orderedTalk.js";
+import { endTalkOrder, talkOf, talkOnArrival, TalkScheduler, type PendingTalk } from "../sim/orderedTalk.js";
 import { TalkRegistry } from "../sim/talkRegistry.js";
 import { runPersuasion } from "../sim/persuasion.js";
 import { InvitationBox, applyInvitationAnswer, mainCanBeInvited, startInvitation } from "../sim/invitations.js";
@@ -307,10 +307,18 @@ const REACTION_COOLDOWN_MS = 45_000;
 const talks = new TalkScheduler((twinId, talk) => {
   void (async () => {
     const llm = await ai.llm();
-    if (!llm || !isWatched()) return;
+    if (!llm || !isWatched()) {
+      await endTalkOrder(getDb(), twinId, new Date()); // no talk: the walk over is over
+      await emitWorld();
+      return;
+    }
     if (talk.kind === "persuade") return persuade(twinId, talk, llm);
     const frames = await talkOnArrival(twinId, talk.targetId, llm);
     if (frames.length > 0) io.emit("day", { frames });
+    // the order ends with the last line: show it then
+    const left = Date.parse((await new DrizzleTwinRepository(getDb()).getById(twinId))?.order?.holdUntil ?? "") - Date.now();
+    if (frames.length > 0 && left > 0) setTimeout(() => void emitWorld().catch(() => {}), left + 100);
+    else await emitWorld();
   })().catch((e) => console.error("talk failed:", e));
 });
 
@@ -402,8 +410,7 @@ app.post("/api/chat", async (req, res) => {
     // The twin ACTED from the conversation (e.g. walked to the Lawn) — show it.
     if (result.worldChanged) await emitWorld();
     if (result.targetTwinId && result.order?.kind === "talk_to") {
-      const goal = result.order.goal ?? null;
-      talks.schedule(result.twinId, goal ? { targetId: result.targetTwinId, kind: "persuade", goal } : { targetId: result.targetTwinId, kind: "talk" });
+      talks.schedule(result.twinId, talkOf(result.order, result.targetTwinId));
     } else if (result.command) talks.cancel(result.twinId); // a newer order replaces a pending talk
     const learned = result.facts.length > 0 || result.goal !== null;
     const cooledDown = Date.now() - (lastReactionAt.get(result.twinId) ?? 0) > REACTION_COOLDOWN_MS;
@@ -591,7 +598,8 @@ ensureLocalOwner(getDb())
       emitWorld,
       isWatched,
       getLlm: () => ai.llm(),
-      getChattiness: () => ai.chattiness()
+      getChattiness: () => ai.chattiness(),
+      onTalk: (twinId, talk) => talks.schedule(twinId, talk)
     });
     server.listen(PORT, () => console.log(`AiVillage API + Socket.IO → http://localhost:${PORT}`));
   })

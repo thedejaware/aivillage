@@ -80,3 +80,16 @@ describe("twinDetail", () => {
     expect(await twinDetail("00000000-0000-0000-0000-000000000000", null, tdb.db, NOW)).toBeNull();
   });
 });
+
+describe("twinDetail: on the way or there", () => {
+  it("says so, also for other villagers", async () => {
+    // @ts-expect-error drizzle exposes raw client via session.client
+    const sql = tdb.db.session.client as { unsafe: (q: string) => Promise<unknown> };
+    const give = (arrived: string) => sql.unsafe(`update twins set location_zone = 'cinema', owner_order = '{"kind":"act","auto":true,"zone":"cinema","targetName":null,"label":"watch a movie",
+      "action":{"id":"watch_movie","label":"watch a movie","emoji":"🍿"},"issuedAt":"2026-10-06T11:59:00Z","holdUntil":"2026-10-06T12:08:00Z"${arrived}}'::jsonb where id = '${raviId}'`);
+    await give("");
+    expect(await twinDetail(raviId, ownerId, tdb.db, NOW)).toMatchObject({ onTheWay: true, orderStatus: "🚶 watch a movie" });
+    await give(`,"arrivedAt":"2026-10-06T11:59:30Z"`);
+    expect(await twinDetail(raviId, ownerId, tdb.db, NOW)).toMatchObject({ onTheWay: false, orderStatus: "🍿 watch a movie" });
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
-import type { LlmClient, TalkLinesEvent, TalkStateEvent, Twin } from "@aivillage/shared";
+import type { LlmClient, TalkLinesEvent, TalkStateEvent, Twin, TwinCommand } from "@aivillage/shared";
 import { startTestDb, type TestDb } from "../db/helpers.js";
 import {
   buildPersuasionPrompt, parsePersuasionChunk, runPersuasion, type PersuasionDeps, type PersuasionRequest
@@ -493,5 +493,75 @@ describe("runPersuasion", () => {
     expect(await runPersuasion(req(), deps)).toBeNull();
     expect(prompts.length).toBe(0);
     registry.close(other.id);
+  });
+
+  // --- "take Sena to the garden": ask first; a no means going alone ---
+  describe("a trip together", () => {
+    const talkNo = chunk({ lines: [{ speaker: "Memo", text: "Garden?" }, { speaker: "Sena", text: "Not today." }], done: true, outcome: "no" });
+    const talkYesNoPlan = chunk({ lines: [{ speaker: "Memo", text: "Garden?" }, { speaker: "Sena", text: "Sure!" }], done: true, outcome: "yes" });
+    const ask = async (next?: TwinCommand[]) => {
+      const repo = new DrizzleTwinRepository(tdb.db);
+      const now = Date.now();
+      await repo.save({ ...(await repo.getById(memoId))!, order: {
+        kind: "talk_to", zone: "event_space", targetName: "Sena", label: "Going to convince Sena", goal: "go to THE GARDEN together",
+        trip: { type: "go", zone: "garden" }, ...(next ? { next } : {}),
+        issuedAt: new Date(now).toISOString(), holdUntil: new Date(now + 600_000).toISOString()
+      } });
+    };
+    const orders = async () => {
+      const repo = new DrizzleTwinRepository(tdb.db);
+      return [(await repo.getById(memoId))!.order, (await repo.getById(senaId))!.order];
+    };
+
+    it("yes → both go there", async () => {
+      await ask();
+      await runPersuasion(req({ goal: "go to THE GARDEN together" }), setup([talkYesNoPlan]).deps);
+      const [memo, sena] = await orders();
+      expect(memo).toMatchObject({ zone: "garden", targetName: "Sena" });
+      expect(sena).toMatchObject({ zone: "garden", targetName: "Memo" });
+    });
+    it("the place I asked for wins over a plan the AI made up on the way", async () => {
+      await ask();
+      const viaCafe = chunk({ lines: [{ speaker: "Sena", text: "Sure, snack first!" }], done: true, outcome: "yes", plan: [{ zone: "maker_space", action: "eat" }] });
+      await runPersuasion(req({ goal: "go to THE GARDEN together" }), setup([viaCafe]).deps);
+      expect((await orders()).map((o) => o?.zone)).toEqual(["garden", "garden"]);
+      expect(queuedSteps(memoId)).toEqual([]);
+    });
+    it("no → my twin goes alone, as my own order", async () => {
+      await ask();
+      await runPersuasion(req(), setup([talkNo]).deps);
+      const [memo, sena] = await orders();
+      expect(memo).toMatchObject({ kind: "go", zone: "garden" });
+      expect(memo?.auto).toBeUndefined();
+      expect(sena).toBeNull();
+    });
+    it("a broken AI answer → goes alone too", async () => {
+      await ask();
+      await runPersuasion(req(), setup(["not json"]).deps);
+      expect((await orders())[0]).toMatchObject({ kind: "go", zone: "garden" });
+    });
+    it("stopped by a new order → no trip", async () => {
+      await ask();
+      const { deps } = setup([talk1, talkNo], { onFirstChunk: (c) => { c.stopped = true; } });
+      await runPersuasion(req(), deps);
+      expect((await orders())[0]).toBeNull();
+    });
+    it("what I asked for after it still waits, on yes and on no", async () => {
+      const next: TwinCommand[] = [{ type: "go", zone: "pool" }];
+      for (const answer of [talkYesNoPlan, talkNo]) {
+        await ask(next);
+        await runPersuasion(req({ goal: "go to THE GARDEN together" }), setup([answer]).deps);
+        expect((await orders())[0]).toMatchObject({ zone: "garden", next });
+      }
+    });
+    it("a newer order to someone in the talk is not wiped when the talk ends", async () => {
+      await ask();
+      const repo = new DrizzleTwinRepository(tdb.db);
+      const newer = { kind: "talk_to" as const, zone: "event_space", targetName: "Sena", label: "Going to tell Sena something", message: "dinner",
+        issuedAt: new Date(Date.now() + 60_000).toISOString(), holdUntil: new Date(Date.now() + 600_000).toISOString() };
+      const { deps } = setup([talk1], { onFirstChunk: (c) => { c.stopped = true; }, wait: async () => { await repo.save({ ...(await repo.getById(memoId))!, order: newer }); } });
+      await runPersuasion(req(), deps);
+      expect((await orders())[0]).toEqual(newer);
+    });
   });
 });

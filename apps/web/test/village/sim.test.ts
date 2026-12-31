@@ -959,3 +959,17 @@ describe("the library", () => {
     expect(held.filter((s) => s.kind === "desk")).toHaveLength(4);
   });
 });
+
+describe("a new page while a talk is going on", () => {
+  it("a twin that already found its target doesn't walk to them again", () => {
+    const arrived: string[] = [];
+    const sim = new VillageSim({ onOrderArrive: (id) => arrived.push(id) });
+    const order = { kind: "talk_to" as const, zone: "garden", targetName: "Ravi", label: "Going to talk to Ravi", issuedAt: "a", arrivedAt: "b" };
+    sim.reconcile(world(at("memo", "garden", order), at("ravi", "pool")), 0);
+    const memo = sim.twins.get("memo")!;
+    const from = { x: memo.x, z: memo.z };
+    for (let t = 0; t < 3; t += 0.05) sim.step(t, 0.05);
+    expect(Math.hypot(memo.x - from.x, memo.z - from.z)).toBeLessThan(0.1);
+    expect(memo.status).toBe("💬 Talking with Ravi");
+  });
+});

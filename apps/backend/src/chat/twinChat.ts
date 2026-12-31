@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_ZONES, ZONE_DISPLAY, ZONE_TAGLINE, ACTIONS, KITCHEN_DISHES, MAX_STAMINA, TIRED_BELOW, findAction, isOrderActive, labelFor, placeOf } from "@aivillage/shared";
+import { DEFAULT_ZONES, ZONE_DISPLAY, ZONE_TAGLINE, ACTIONS, KITCHEN_DISHES, MAX_STAMINA, TIRED_BELOW, findAction, isOrderActive, isWalking, labelFor, placeOf } from "@aivillage/shared";
 import type { Twin, Memory, LlmClient, LlmTool, ToolTurn, TwinCommand, OwnerOrder, PerformedAction } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
 import { getDb } from "../db/appDb.js";
@@ -7,9 +7,10 @@ import { DrizzleTwinRepository } from "../db/twinRepository.js";
 import { DrizzleMemoryRepository } from "../db/memoryRepository.js";
 import { DrizzleRelationshipRepository } from "../db/relationshipRepository.js";
 import { DrizzleChatRepository, type ChatMessage } from "../db/chatRepository.js";
-import { normalizeZone, isPlainQuestion, parseCommand, applyCommand, commandAck, dishFromWords } from "./commands.js";
+import { normalizeZone, isPlainQuestion, isShortOrder, parseCommand, commandAck, dishFromWords } from "./commands.js";
 import { dishNamed, orderEnergy, settled, staminaOf } from "../sim/activity.js";
 import { clearQueuedSteps } from "../sim/stepQueue.js";
+import { executeCommand } from "./executeCommand.js";
 import { ownLifeLines, spokenReply } from "../agent/identity.js";
 
 export { normalizeZone, spokenReply };
@@ -19,6 +20,7 @@ export const OWNER_FACT_KIND = "owner_fact";
 const MAX_FACTS_PER_TURN = 3;
 const MAX_GOALS = 3;
 const HISTORY_TURNS = 12;
+const MAX_ORDERS = 3;
 
 export interface ChatReply {
   reply: string;
@@ -26,6 +28,10 @@ export interface ChatReply {
   goal: string | null;
   /** what the owner told the twin to DO (null = just conversation) */
   command: TwinCommand | null;
+  /** its other orders from the same message, in order */
+  next?: TwinCommand[];
+  /** the model chose to only talk */
+  talkOnly?: boolean;
 }
 
 export interface ChatContext {
@@ -33,7 +39,7 @@ export interface ChatContext {
   villageMemories: Memory[];
   ownerFacts: string[];
   /** the full map: everyone and where they are (twin is aware of the whole world) */
-  villagers: { name: string; zone: string; feeling?: string }[];
+  villagers: { name: string; zone: string; feeling?: string; onTheWay?: boolean }[];
   myZone: string;
 }
 
@@ -55,7 +61,7 @@ function contextLines(twin: Twin, ctx: ChatContext, message: string): string[] {
   const map = DEFAULT_ZONES.map((z) => zoneLine(z.name)).join("\n");
   const people =
     ctx.villagers
-      .map((v) => `  - ${v.name} is at ${ZONE_DISPLAY[v.zone] ?? v.zone}${v.feeling ? ` (your ${v.feeling})` : ""}`)
+      .map((v) => `  - ${v.name} is ${v.onTheWay ? "on the way to" : "at"} ${ZONE_DISPLAY[v.zone] ?? v.zone}${v.feeling ? ` (your ${v.feeling})` : ""}`)
       .join("\n") || "  - (nobody else around)";
   return [
     `You are ${twin.name}, living in AiVillage, a tiny village full of friendships, rivalries and gossip. The person writing to you is ${twin.name} too: you are their reflection in the village. Their wishes are your wishes. In the village you never mention them, an "owner", or being told to do something.`,
@@ -63,7 +69,7 @@ function contextLines(twin: Twin, ctx: ChatContext, message: string): string[] {
     `Your current goals in the village: ${twin.goals.join(", ") || "none yet — ask them what matters to them"}.`,
     `THE VILLAGE MAP (you know every corner of it). Venues (zone id = name):`,
     map,
-    `You are currently at ${ZONE_DISPLAY[ctx.myZone] ?? ctx.myZone}. Your energy: ${staminaOf(twin)}/100 (below ${TIRED_BELOW} you are tired and need rest).`,
+    `You are ${isWalking(twin.order, new Date()) ? "on your way to" : "currently at"} ${ZONE_DISPLAY[ctx.myZone] ?? ctx.myZone}. Your energy: ${staminaOf(twin)}/100 (below ${TIRED_BELOW} you are tired and need rest).`,
     `Right now you are: ${isOrderActive(twin.order, new Date()) ? twin.order!.label : "nothing special"}.`,
     `Who is where right now:`,
     people,
@@ -100,7 +106,7 @@ export function buildChatToolPrompt(twin: Twin, ctx: ChatContext, message: strin
     `Reply as ${twin.name} in plain text: warm, in character, 1-3 sentences. Ground everything in the REAL map and villagers above — never invent places or people. Never break character, never mention being an AI model.`,
     `When they ask you to go somewhere, talk to someone, stay, or do as you like, call the matching tool in this same turn — the tool is what makes you actually do it, so never just say "yes" without calling it.`,
     `When they share a new fact about your life, call remember_fact. When they give you a new mission, call set_goal.`,
-    `Always answer by calling a tool: the matching action, or just_talk when there is nothing to do. What you say goes in its "say" field; write no other text.`
+    `Always answer by calling a tool: the matching action, or just_talk when there is nothing to do. When they ask for several things one after another ("go to the library, then swim"), call one tool for each, in that order. What you say goes in its "say" field; write no other text.`
   ].join("\n");
 }
 
@@ -109,7 +115,7 @@ const withSay = (tool: LlmTool): LlmTool => ({
   ...tool,
   input_schema: {
     ...tool.input_schema,
-    properties: { say: { type: "string", description: "what you say to them out loud, 1-3 sentences" }, ...tool.input_schema.properties },
+    properties: { say: { type: "string", description: "your reply to the person writing to you (never to a villager), 1-3 sentences" }, ...tool.input_schema.properties },
     required: ["say", ...(tool.input_schema.required ?? [])]
   }
 });
@@ -156,6 +162,19 @@ export function buildChatTools(villagerNames: string[]): LlmTool[] {
       }
     },
     {
+      name: "invite_along",
+      description: "Walk over to a villager, ask them to come with you to a venue, and go there together. Use for \"take Ravi to the garden\", \"meet Sena at the café for coffee\", \"go to the pool with Ravi and chat\". This one tool is the whole order (no go_to or talk_to with it). Not for cooking together: that is do_action cook with a target. If they say no, you go alone.",
+      input_schema: {
+        type: "object",
+        properties: {
+          name: { type: "string", enum: villagerNames, description: "the villager's name" },
+          place: { type: "string", enum: DEFAULT_ZONES.map((z) => z.name), description: "zone id from the map" },
+          action: { type: "string", description: "optional: what to do there, an action id (e.g. drink_coffee)" }
+        },
+        required: ["name", "place"]
+      }
+    },
+    {
       name: "do_action",
       description:
         `Do something with your body, right now. Known actions: ${ACTIONS.map((a) => a.id).join(", ")}. ` +
@@ -184,7 +203,7 @@ export function buildChatTools(villagerNames: string[]): LlmTool[] {
     },
     {
       name: "be_free",
-      description: "Go back to living your own village life. Use when you are told you can do whatever you like.",
+      description: "Go back to living your own village life. Use only when you are told you can do whatever you like, never for \"stop\" (that is stay_here).",
       input_schema: { type: "object", properties: {} }
     },
     {
@@ -214,23 +233,38 @@ export function parseToolTurn(turn: ToolTurn, villagerNames: string[]): ChatRepl
     const wanted = (str(v) ?? "").toLowerCase();
     return villagerNames.find((n) => n.toLowerCase() === wanted) ?? null;
   };
+  const orders: TwinCommand[] = [];
   for (const call of turn.toolCalls) {
     switch (call.name) {
       case "go_to": {
         const zone = normalizeZone(str(call.input.place) ?? "");
-        if (zone) out.command = { type: "go", zone };
+        if (zone) orders.push({ type: "go", zone });
         break;
       }
       case "talk_to": {
         const name = villager(call.input.name);
         const message = str(call.input.message);
-        if (name) out.command = message ? { type: "talk_to", targetName: name, message } : { type: "talk_to", targetName: name };
+        if (name) orders.push(message ? { type: "talk_to", targetName: name, message } : { type: "talk_to", targetName: name });
         break;
       }
       case "persuade": {
         const name = villager(call.input.name);
         const goal = str(call.input.goal);
-        if (name) out.command = goal ? { type: "persuade", targetName: name, goal } : { type: "talk_to", targetName: name };
+        if (name) orders.push(goal ? { type: "persuade", targetName: name, goal } : { type: "talk_to", targetName: name });
+        break;
+      }
+      case "invite_along": {
+        const name = villager(call.input.name);
+        const zone = normalizeZone(str(call.input.place) ?? "");
+        const action = findAction(str(call.input.action) ?? "");
+        if (!zone) break;
+        if (name && action?.id === "cook") {
+          orders.push({ type: "act", action: "cook", target: name });
+          break;
+        }
+        const trip: TwinCommand = action && action.place === zone ? { type: "act", action: action.id, target: null } : { type: "go", zone };
+        const goal = `${trip.type === "act" ? `${action!.label} at` : "go to"} ${ZONE_DISPLAY[zone] ?? zone} together`;
+        orders.push(name ? { type: "persuade", targetName: name, goal, trip } : trip);
         break;
       }
       case "do_action": {
@@ -241,18 +275,18 @@ export function parseToolTurn(turn: ToolTurn, villagerNames: string[]): ChatRepl
         // the model wrote the whole thing as words ("cook sushi"): read it like the owner's words
         const words = findAction(action) ? null : parseCommand(action, villagerNames);
         if (words?.type === "act" && words.action === "cook") {
-          out.command = { ...words, target: target ?? words.target };
+          orders.push({ ...words, target: target ?? words.target });
           break;
         }
         const dish = findAction(action)?.id === "cook" ? dishNamed(str(call.input.dish) ?? "") : null;
-        out.command = { type: "act", action, target, ...(emoji ? { emoji } : {}), ...(dish ? { dish } : {}) };
+        orders.push({ type: "act", action, target, ...(emoji ? { emoji } : {}), ...(dish ? { dish } : {}) });
         break;
       }
       case "stay_here":
-        out.command = { type: "stay" };
+        orders.push({ type: "stay" });
         break;
       case "be_free":
-        out.command = { type: "free" };
+        orders.push({ type: "free" });
         break;
       case "remember_fact": {
         const fact = str(call.input.fact);
@@ -264,8 +298,37 @@ export function parseToolTurn(turn: ToolTurn, villagerNames: string[]): ChatRepl
         break;
     }
   }
+  const [first, ...rest] = tidyOrders(orders);
+  if (first) out.command = first;
+  if (rest.length > 0) out.next = rest;
+  if (!first && turn.toolCalls.some((c) => c.name === "just_talk")) out.talkOnly = true;
   return out;
 }
+
+/** "go to the library and then go to the garden": the orders after each "then", in the player's own words. */
+function ordersAfterThen(message: string, villagerNames: string[]): TwinCommand[] {
+  return message.split(/[\s,;.]*\b(?:and\s+)?then\b[\s,]*/i).slice(1, MAX_ORDERS)
+    .flatMap((part) => parseCommand(part, villagerNames) ?? [])
+    .filter((o) => o.type !== "stay" && o.type !== "free");
+}
+
+/** Where an order takes the twin (null = to a villager, or nowhere). */
+function placeOfOrder(o: TwinCommand): string | null {
+  if (o.type === "go") return o.zone;
+  if (o.type === "act") return findAction(o.action)?.place ?? null;
+  return o.type === "persuade" && o.trip ? placeOfOrder(o.trip) : null;
+}
+
+/** Several orders in one turn: "go there" is part of doing something there; staying or roaming is no step on a way. */
+function tidyOrders(orders: TwinCommand[]): TwinCommand[] {
+  const moving = orders.filter((o) => o.type !== "stay" && o.type !== "free");
+  if (moving.length === 0) return orders.slice(-1);
+  return moving.filter((o, i) => {
+    if (o.type !== "go") return true;
+    return !moving.some((x, j) => j !== i && placeOfOrder(x) === o.zone && (x.type !== "go" || j < i));
+  }).slice(0, MAX_ORDERS);
+}
+
 
 function parseJsonAction(action: { type?: unknown; zone?: unknown; name?: unknown } | null | undefined): TwinCommand | null {
   if (!action) return null;
@@ -345,15 +408,16 @@ export async function chatWithTwin(
   const relRepo = new DrizzleRelationshipRepository(db);
   const [history, memories, myRels] = await Promise.all([
     chatRepo.recent(twin.id, HISTORY_TURNS),
-    memRepo.recent(twin.id, 12),
+    memRepo.recent(twin.id, 40),
     relRepo.listFrom(twin.id)
   ]);
   const feelingByTwinId = new Map(myRels.filter((r) => r.score !== 0).map((r) => [r.toTwinId, labelFor(r.score) as string]));
   const ctx: ChatContext = {
     history,
-    villageMemories: memories.filter((m) => m.kind !== OWNER_FACT_KIND).slice(0, 6),
+    // orders are in the chat itself; as memories they would push out what really happened
+    villageMemories: memories.filter((m) => m.kind !== OWNER_FACT_KIND && m.kind !== "order").slice(0, 8),
     ownerFacts: memories.filter((m) => m.kind === OWNER_FACT_KIND).map((m) => m.content).slice(0, 8),
-    villagers: others.map((t) => ({ name: t.name, zone: t.locationZone, feeling: feelingByTwinId.get(t.id) })),
+    villagers: others.map((t) => ({ name: t.name, zone: t.locationZone, feeling: feelingByTwinId.get(t.id), onTheWay: isWalking(t.order, now()) })),
     myZone: twin.locationZone
   };
 
@@ -372,7 +436,8 @@ export async function chatWithTwin(
   }
 
   // Safety net: if the owner clearly gave an order but the model forgot to act, act anyway.
-  let command = question ? null : parsed.command ?? parseCommand(text, villagerNames);
+  const byWords = !question && (!parsed.talkOnly || isShortOrder(text));
+  let command = question ? null : parsed.command ?? (byWords ? parseCommand(text, villagerNames) : null);
   parsed.reply = spokenReply(twin.name, parsed.reply, command !== null);
   // the model said "cook" but not what: the owner's own words may name the dish ("cook me a steak")
   if (command?.type === "act" && findAction(command.action)?.id === "cook" && !command.dish) {
@@ -386,45 +451,16 @@ export async function chatWithTwin(
   }
 
   // ---- execute the command: the twin ACTUALLY does what it was told ----
-  let worldChanged = false;
-  let targetTwinId: string | null = null;
-  let refusal: string | undefined;
+  const done = command ? await executeCommand(db, updated, command, all, now()) : null;
+  if (done) updated = done.twin;
+  // the other orders of this message start when this one is over
+  const next = parsed.next ?? ordersAfterThen(text, villagerNames);
+  if (done?.changed && updated.order && next.length > 0) updated = { ...updated, order: { ...updated.order, next } };
+  const worldChanged = done?.changed ?? false;
+  const targetTwinId = done?.targetTwinId ?? null;
+  const refusal = done?.refusal;
   /** what the twin must say no matter what the model said (too tired, a declined invitation) */
-  let forcedReply: string | undefined;
-  if (command) {
-    // touch needs consent: how does each villager feel about this twin?
-    const feelingTowardMe = new Map((await relRepo.listAll()).filter((r) => r.toTwinId === twin.id).map((r) => [r.fromTwinId, r.score]));
-    const applied = applyCommand(updated, command, all, now(), (id) => feelingTowardMe.get(id) ?? 0);
-    refusal = applied.refusal;
-    forcedReply = applied.reply;
-    if (applied.changed) {
-      clearQueuedSteps(twin.id); // the owner's word replaces the twin's own plan
-      updated = applied.twin;
-      targetTwinId = applied.target?.id ?? null;
-      worldChanged = true;
-      const order = updated.order;
-      if (order) {
-        await memRepo.append({
-          id: randomUUID(), twinId: twin.id, kind: "order",
-          content: `${twin.name}: ${order.label.toLowerCase()}.`,
-          importance: 1, createdAt: now().toISOString()
-        });
-      }
-      if (order?.kind === "act" && order.action && applied.target) {
-        if (placeOf(order.action.place)) await bringAlong(updated, applied.target, order, twinRepo, relRepo, memRepo, now());
-        else await recordSocialAction(twin, applied.target, order.action, relRepo, memRepo, now());
-      }
-      if (order?.action && applied.declinedBy) {
-        const no = applied.declinedBy;
-        forcedReply = `${no.name} doesn't want to come — I'll ${order.action.label} on my own.`;
-        await relRepo.applyDelta(twin.id, no.id, -2);
-        const line = `${no.name} said no when ${twin.name} asked them to ${order.action.label} together.`;
-        for (const twinId of [twin.id, no.id]) {
-          await memRepo.append({ id: randomUUID(), twinId, kind: "act", content: line, importance: 1, createdAt: now().toISOString() });
-        }
-      }
-    }
-  }
+  const forcedReply = done?.reply;
 
   const reply = forcedReply
     ? forcedReply
@@ -466,63 +502,10 @@ export async function chatWithTwin(
   };
 }
 
-/** Touch changes feelings: an accepted hug brings two twins closer, a refusal stings. Both remember it. */
-async function recordSocialAction(
-  actor: Twin,
-  target: Twin,
-  action: PerformedAction,
-  relRepo: DrizzleRelationshipRepository,
-  memRepo: DrizzleMemoryRepository,
-  at: Date
-): Promise<void> {
-  const line = action.refused
-    ? `${actor.name} tried to ${action.label} ${target.name}, but ${target.name} said no.`
-    : `${actor.name} and ${target.name} shared a ${action.label}.`;
-  if (action.refused) {
-    await relRepo.applyDelta(actor.id, target.id, -3);
-  } else {
-    await relRepo.applyDelta(actor.id, target.id, 3);
-    await relRepo.applyDelta(target.id, actor.id, 4);
-  }
-  for (const twinId of [actor.id, target.id]) {
-    await memRepo.append({ id: randomUUID(), twinId, kind: "act", content: line, importance: 2, createdAt: at.toISOString() });
-  }
-}
-
 /** The ack names what is really cooking (a dish the twin picked itself, too). */
 function ackFor(command: TwinCommand, order: OwnerOrder | null | undefined): TwinCommand {
   const dish = order?.action?.dish;
   return command.type === "act" && dish && !command.dish ? { ...command, dish } : command;
-}
-
-/** "Take Sena to the cinema" / "cook pasta with Sena": the partner agreed and comes along — same activity (same dish), same place. */
-async function bringAlong(
-  actor: Twin,
-  partner: Twin,
-  order: OwnerOrder,
-  twinRepo: DrizzleTwinRepository,
-  relRepo: DrizzleRelationshipRepository,
-  memRepo: DrizzleMemoryRepository,
-  at: Date
-): Promise<void> {
-  const action = order.action!;
-  clearQueuedSteps(partner.id);
-  await twinRepo.save({
-    ...settled(partner, at),
-    locationZone: order.zone,
-    order: {
-      ...order, auto: true, targetName: actor.name,
-      ...orderEnergy(staminaOf(partner, at), action, order.zone),
-      label: `${action.label} with ${actor.name}`,
-      action: { ...action, targetName: actor.name, refused: false }
-    }
-  });
-  await relRepo.applyDelta(actor.id, partner.id, 2);
-  await relRepo.applyDelta(partner.id, actor.id, 2);
-  const line = `${actor.name} and ${partner.name} went to ${action.label} together.`;
-  for (const twinId of [actor.id, partner.id]) {
-    await memRepo.append({ id: randomUUID(), twinId, kind: "act", content: line, importance: 2, createdAt: at.toISOString() });
-  }
 }
 
 /** "Let it roam": clear the owner order. Returns false when there was nothing to clear. */

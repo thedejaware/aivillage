@@ -29,6 +29,17 @@ export function settled(t: Twin, now: Date): Twin {
 }
 
 /**
+ * Its order is over at `until` (now, unless the lines are still being read).
+ * Orders waiting behind it keep it on the twin, expired: the next-step loop starts them.
+ */
+export function orderOver(t: Twin, now: Date, until: Date = now): Twin {
+  const s = settled(t, now);
+  if (!s.order) return s;
+  const keep = until.getTime() > now.getTime() || Boolean(s.order.next?.length);
+  return { ...s, order: keep ? { ...s.order, holdUntil: until.toISOString() } : null };
+}
+
+/**
  * Energy change of doing `action` at `zone` (null action = just going there).
  * Sleeping (or simply going home) refills to MAX_STAMINA; an action without its
  * own place counts only as the place's main activity ("sit" on the lawn); social

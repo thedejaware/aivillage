@@ -12,6 +12,8 @@ import {
   nextStepContext, planNextSteps, restStep, ruleNextStep, type NextStep
 } from "../agent/nextStepPlanner.js";
 import { OWNER_FACT_KIND } from "../chat/twinChat.js";
+import { executeCommand } from "../chat/executeCommand.js";
+import { talkOf, type PendingTalk } from "./orderedTalk.js";
 import { isTiring, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
 import { claimTwins, isClaimed, releaseTwins } from "./twinLocks.js";
 import { clearQueuedSteps, queuedSteps, queuedTwinIds, setQueuedSteps } from "./stepQueue.js";
@@ -35,6 +37,8 @@ export interface NextStepLoopOptions {
   /** the player's AI, or null when none is set up (rules only) */
   getLlm: () => Promise<LlmClient | null>;
   getChattiness: () => Promise<Chattiness>;
+  /** a waiting "talk to X" of the player started: the talk begins when the twin gets there */
+  onTalk?: (twinId: string, talk: PendingTalk) => void;
   db?: DB;
   now?: () => Date;
   random?: () => number;
@@ -141,6 +145,23 @@ function chooseStep(
   return { step: ruleNextStep(twin, ctx, random), rest: [] };
 }
 
+/** The player's next order from the same message; one that can't be done is skipped. False when none could start. */
+async function startWaitingOrder(db: DB, twin: Twin, now: Date, onTalk: NextStepLoopOptions["onTalk"]): Promise<boolean> {
+  const repo = new DrizzleTwinRepository(db);
+  const waiting = [...(twin.order?.next ?? [])];
+  const free: Twin = { ...settled(twin, now), order: null };
+  while (waiting.length > 0) {
+    const done = await executeCommand(db, free, waiting.shift()!, await repo.listAll(), now);
+    if (!done.changed) continue;
+    const order = done.twin.order;
+    await repo.save(order && waiting.length > 0 ? { ...done.twin, order: { ...order, next: waiting } } : done.twin);
+    if (order?.kind === "talk_to" && done.targetTwinId) onTalk?.(twin.id, talkOf(order, done.targetTwinId));
+    return true;
+  }
+  await repo.save(free);
+  return false;
+}
+
 export function startNextStepLoop(opts: NextStepLoopOptions): NextStepLoop {
   const now = opts.now ?? (() => new Date());
   const random = opts.random ?? Math.random;
@@ -165,10 +186,21 @@ export function startNextStepLoop(opts: NextStepLoopOptions): NextStepLoop {
       for (const id of queuedTwinIds()) if (!living.has(id)) clearQueuedSteps(id);
       for (const x of all) if (isOrderActive(x.order, t) && !x.order!.auto) clearQueuedSteps(x.id);
 
+      // the player's own waiting orders come before anything a twin would pick itself
+      let followed = 0;
+      for (const x of all) {
+        if (!x.order?.next?.length || isOrderActive(x.order, t) || isClaimed(x.id)) continue;
+        if (await startWaitingOrder(db, x, t, opts.onTalk)) followed++;
+      }
+      if (followed > 0) {
+        await opts.emitWorld();
+        all = await repo.listAll();
+      }
+
       // due = finished its activity (or never had one); longest-waiting first
       const endOf = (x: Twin) => (x.order ? Date.parse(x.order.holdUntil) : 0);
       const due = all.filter((x) => !isOrderActive(x.order, t) && !isClaimed(x.id)).sort((a, b) => endOf(a) - endOf(b));
-      if (due.length === 0) return 0;
+      if (due.length === 0) return followed;
 
       const llm = await opts.getLlm();
       const cap = NEXT_STEP_CAP[await opts.getChattiness()] ?? NEXT_STEP_CAP.normal;
@@ -187,7 +219,7 @@ export function startNextStepLoop(opts: NextStepLoopOptions): NextStepLoop {
           jobs.push({ twin: x, kind: "plan" });
         } // else: waits for a planning slot, loitering where it is
       }
-      if (jobs.length === 0) return 0;
+      if (jobs.length === 0) return followed;
       held.push(...jobs.map((j) => j.twin.id));
       claimTwins(held);
 
@@ -225,7 +257,7 @@ export function startNextStepLoop(opts: NextStepLoopOptions): NextStepLoop {
         all = await repo.listAll();
       }
       if (started > 0) await opts.emitWorld();
-      return started;
+      return followed + started;
     } catch (e) {
       console.error("next-step loop tick failed:", e);
       return 0;

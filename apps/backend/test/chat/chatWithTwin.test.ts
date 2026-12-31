@@ -137,6 +137,47 @@ describe("chatWithTwin: questions and narration", () => {
   });
 });
 
+describe("chatWithTwin: just talk, two orders, memory", () => {
+  const talk = toolBrain({ text: "", toolCalls: [{ name: "just_talk", input: { say: "Let me think…" } }] });
+
+  it("when the AI only talks, the word rules start nothing", async () => {
+    for (const m of ["Hey, did Ravi agree to go to the garden?", "My mom always told me to stay here and wait for the rain to stop"]) {
+      expect(await chatWithTwin(userId, m, talk, tdb.db)).toMatchObject({ command: null, worldChanged: false });
+    }
+  });
+  it("…but a short clear order is still obeyed", async () => {
+    expect((await chatWithTwin(userId, "ok stop", talk, tdb.db)).command).toEqual({ type: "stay" });
+    expect((await chatWithTwin(userId, "ok, do whatever you want", talk, tdb.db)).command).toEqual({ type: "free" });
+  });
+  it("the second order waits on the first", async () => {
+    const out = await chatWithTwin(userId, "go to the library, then the garden", toolBrain({ text: "", toolCalls: [
+      { name: "go_to", input: { say: "Sure!", place: "library" } }, { name: "go_to", input: { say: "Sure!", place: "garden" } }
+    ] }), tdb.db);
+    expect(out.order).toMatchObject({ kind: "go", zone: "library", next: [{ type: "go", zone: "garden" }] });
+    expect((await mine()).order?.next).toEqual([{ type: "go", zone: "garden" }]);
+  });
+  it("the AI says \"first…, then…\" but orders only the first: my own words bring the second", async () => {
+    const first = toolBrain({ text: "", toolCalls: [{ name: "go_to", input: { say: "First the library!", place: "library" } }] });
+    const next = async (m: string) => (await chatWithTwin(userId, m, first, tdb.db)).order?.next;
+    expect(await next("go to the library and then go to the garden")).toEqual([{ type: "go", zone: "garden" }]);
+    expect(await next("go to the library, then swim, then go to the cafe")).toMatchObject([{ type: "act", action: "swim" }, { type: "go", zone: "maker_space" }]);
+    expect(await next("go to the library")).toBeUndefined();
+    expect(await next("go to the library then tell me what you see")).toBeUndefined();
+  });
+  it("an old talk is not pushed out of the prompt by small orders", async () => {
+    const { DrizzleMemoryRepository } = await import("../../src/db/memoryRepository.js");
+    const mem = new DrizzleMemoryRepository(tdb.db);
+    const at = Date.now();
+    const add = (kind: string, content: string, ms: number) =>
+      mem.append({ id: crypto.randomUUID(), twinId: mineId, kind, content, importance: 1, createdAt: new Date(at + ms).toISOString() });
+    await add("chat", "Memo asked Ravi for coffee; Ravi said maybe next time.", 1000);
+    for (let i = 0; i < 14; i++) await add("order", `Memo: heading somewhere ${i}.`, 2000 + i);
+    const prompts: string[] = [];
+    await chatWithTwin(userId, "did Ravi say yes?", { generate: async () => "", generateWithTools: async (p) => { prompts.push(p); return { text: "Hm", toolCalls: [] }; } }, tdb.db);
+    expect(prompts[0]).toContain("Ravi said maybe next time");
+  });
+});
+
 describe("releaseTwin", () => {
   it("clears the owner order without a chat turn", async () => {
     await chatWithTwin(userId, "stay here", toolBrain({ text: "ok", toolCalls: [] }), tdb.db);

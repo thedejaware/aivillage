@@ -20,7 +20,7 @@ export interface WorldTwinView {
   say: string | null;
   flag: string | null;
   /** active owner order, if any — the renderer walks the twin there and holds it */
-  order: (Pick<OwnerOrder, "kind" | "zone" | "targetName" | "label"> & { action?: OwnerOrder["action"]; issuedAt?: string; auto?: boolean; goal?: string | null }) | null;
+  order: (Pick<OwnerOrder, "kind" | "zone" | "targetName" | "label"> & { action?: OwnerOrder["action"]; issuedAt?: string; arrivedAt?: string | null; auto?: boolean; goal?: string | null }) | null;
   appearance: Appearance;
   /** the player's own twin */
   isMain: boolean;
@@ -192,7 +192,7 @@ export function toWorldState(input: ToWorldStateInput): WorldState {
       say: input.saysByTwinId?.[t.id] ?? null,
       flag: input.flagByTwinId?.[t.id] ?? null,
       order: t.order && isOrderActive(t.order, now)
-        ? { kind: t.order.kind, zone: t.order.zone, targetName: t.order.targetName, label: t.order.label, action: t.order.action ?? null, issuedAt: t.order.issuedAt, ...(t.order.auto ? { auto: true } : {}), ...(t.order.goal ? { goal: t.order.goal } : {}) }
+        ? { kind: t.order.kind, zone: t.order.zone, targetName: t.order.targetName, label: t.order.label, action: t.order.action ?? null, issuedAt: t.order.issuedAt, ...(t.order.arrivedAt ? { arrivedAt: t.order.arrivedAt } : {}), ...(t.order.auto ? { auto: true } : {}), ...(t.order.goal ? { goal: t.order.goal } : {}) }
         : null,
       appearance: validateAppearance(t.appearance),
       isMain: t.role === "main",
@@ -264,6 +264,8 @@ export interface TwinDetail {
   villagerCount: number;
   /** e.g. "🚶 Heading to THE CAFÉ"; null when living freely */
   orderStatus: string | null;
+  /** still walking to `zone` */
+  onTheWay: boolean;
   relationships: { name: string; label: string; score: number }[];
   recent: { id: string; kind: string; content: string; createdAt: string }[];
 }

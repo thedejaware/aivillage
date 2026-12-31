@@ -138,6 +138,22 @@ describe("savePoses", () => {
   });
 });
 
+describe("savePoses while a twin is on its way", () => {
+  it("passing another place never replaces the destination", async () => {
+    const { savePoses } = await import("../../src/village/village.js");
+    const t = await createTwin(tdb.db, { name: "Walker", appearance: look, role: "villager", zone: "garden" });
+    const repo = new DrizzleTwinRepository(tdb.db);
+    const order = { kind: "go" as const, zone: "garden", targetName: null, label: "Heading to THE GARDEN",
+      issuedAt: new Date().toISOString(), holdUntil: new Date(Date.now() + 60_000).toISOString() };
+    await repo.save({ ...(await repo.getById(t.id))!, order });
+    await savePoses(tdb.db, [{ id: t.id, x: 1, z: 2, yaw: 0, zone: "funfair" }]);
+    expect((await repo.getById(t.id))!).toMatchObject({ locationZone: "garden", pose: { zone: "funfair" } });
+    await repo.save({ ...(await repo.getById(t.id))!, order: { ...order, holdUntil: new Date(Date.now() - 1).toISOString() } });
+    await savePoses(tdb.db, [{ id: t.id, x: 1, z: 2, yaw: 0, zone: "funfair" }]);
+    expect((await repo.getById(t.id))!.locationZone).toBe("funfair");
+  });
+});
+
 describe("createTwin stamina", () => {
   it("a new twin starts fully rested", async () => {
     const t = await createTwin(tdb.db, { name: "Fresh", appearance: look, role: "villager" });

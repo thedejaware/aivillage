@@ -10,7 +10,8 @@ export type TwinCommand =
   /** message = something to pass on ("tell Mom dinner is ready") */
   | { type: "talk_to"; targetName: string; message?: string }
   /** "convince Sena to go to the cinema": walk over and try, live, line by line */
-  | { type: "persuade"; targetName: string; goal: string }
+  /** trip = where the two should go together ("take Sena to the garden"); after a no the twin goes alone */
+  | { type: "persuade"; targetName: string; goal: string; trip?: TwinCommand }
   | { type: "stay" }
   | { type: "free" }
   /** do an action from the catalogue (or a mime); target = partner for social actions */
@@ -37,6 +38,10 @@ export interface OwnerOrder {
   message?: string | null;
   /** kind "talk_to": what the twin wants to convince the other of (a persuasion) */
   goal?: string | null;
+  /** kind "talk_to": the trip it is asking for; done alone when the other says no */
+  trip?: TwinCommand;
+  /** the player's other orders from the same message, started one by one when this one is over */
+  next?: TwinCommand[];
   /** chosen by the twin's own AI (not an order from the player) */
   auto?: boolean;
   /** energy this activity moves toward, one point at a time after arrival (see energy.ts) */
@@ -51,6 +56,11 @@ export interface OwnerOrder {
 export const ORDER_HOLD_MS = 10 * 60 * 1000;
 /** An action order holds the twin only for the walk + the performance. */
 export const ACT_HOLD_MS = 90 * 1000;
+
+/** Still on its way: the order's place is where it is going, not where it is. */
+export function isWalking(order: OwnerOrder | null | undefined, now: Date): boolean {
+  return Boolean(order && order.kind !== "stay" && !order.arrivedAt && isOrderActive(order, now));
+}
 
 export function isOrderActive(order: OwnerOrder | null | undefined, now: Date): boolean {
   if (!order) return false;

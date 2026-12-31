@@ -605,6 +605,13 @@ export class VillageSim {
       return;
     }
     if (order.kind === "talk_to") {
+      if (order.arrivedAt) {
+        // a new page: it found them before, no second walk
+        tw.route = [];
+        tw.mode = "idle";
+        this.arriveOrder(tw, now);
+        return;
+      }
       const target = this.byName(order.targetName);
       // the target waits for its visitor instead of wandering off
       if (target) this.holdForVisitor(target, now);

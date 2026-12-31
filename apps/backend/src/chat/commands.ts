@@ -1,5 +1,5 @@
 import {
-  DEFAULT_ZONES, ZONE_DISPLAY, ORDER_HOLD_MS, ACTIONS, KITCHEN_DISHES, findAction, resolveAction, consentGiven, actHoldMs,
+  DEFAULT_ZONES, ZONE_DISPLAY, ORDER_HOLD_MS, isWalking, ACTIONS, KITCHEN_DISHES, findAction, resolveAction, consentGiven, actHoldMs,
   dishLookFor, isDrinkLook, isOrderActive, isTired, placeOf, restPlaceFor
 } from "@aivillage/shared";
 import type { Dish, Twin, TwinCommand, OwnerOrder, PerformedAction } from "@aivillage/shared";
@@ -316,12 +316,22 @@ const INVITING_RE = /^why (?:don't|do not|not|won't)\b|\b(?:do you|would you) (?
 /** "do you like to sing?" asks about the twin; only "would you like to" invites. */
 const LIKES_RE = /^do you like to\b/;
 
+/** Said along with a question: "just answer", "don't move". */
+const ONLY_ANSWER_RE = /^(?:please\s+)?(?:(?:just|only)\s+answer|(?:do not|don't)\s+(?:move|go))\b/;
+
 /** A question that only wants an answer in words ("what are you doing now?"): the twin must not start anything. */
 export function isPlainQuestion(message: string): boolean {
-  const text = message.trim().toLowerCase().replace(/’/g, "'").replace(/[.!?\s]+$/, "");
-  if (/[.!?;,\n]/.test(text)) return false; // more than one sentence: an order may follow
-  if (!WH_QUESTION_RE.test(text) && !YES_NO_QUESTION_RE.test(text)) return false;
-  return LIKES_RE.test(text) || !INVITING_RE.test(text);
+  const sentences = message.toLowerCase().replace(/’/g, "'").split(/[.!?;\n]+/).map((s) => s.trim()).filter(Boolean);
+  const asks = (s: string) =>
+    !s.includes(",") && (WH_QUESTION_RE.test(s) || YES_NO_QUESTION_RE.test(s)) && (LIKES_RE.test(s) || !INVITING_RE.test(s));
+  return sentences.some(asks) && sentences.every((s) => asks(s) || ONLY_ANSWER_RE.test(s));
+}
+
+const SHORT_ORDER_WORDS = 6;
+
+/** The AI chose to only talk: the word rules may still catch a short, clear order ("ok stop"), never a question or a story. */
+export function isShortOrder(message: string): boolean {
+  return !message.includes("?") && message.trim().split(/\s+/).length <= SHORT_ORDER_WORDS;
 }
 
 /** Detect a clear owner command in a chat message. Returns null for normal conversation. */
@@ -406,12 +416,14 @@ export function applyCommand(
   switch (cmd.type) {
     case "free":
       return { twin: { ...twin, order: null }, target: null, changed: Boolean(twin.order) };
-    case "stay":
+    case "stay": {
+      const here = isWalking(twin.order, now) ? twin.pose?.zone ?? twin.locationZone : twin.locationZone;
       return {
-        twin: { ...twin, order: hold({ kind: "stay", zone: twin.locationZone, targetName: null, label: `Staying at ${zoneName(twin.locationZone)}` }) },
+        twin: { ...twin, locationZone: here, order: hold({ kind: "stay", zone: here, targetName: null, label: `Staying at ${zoneName(here)}` }) },
         target: null,
         changed: true
       };
+    }
     case "go":
       // going home means going to bed: the twin goes inside and sleeps (not wait at the door)
       if (cmd.zone === "home") return applyCommand(twin, { type: "act", action: "sleep", target: null }, all, now, feelingOf, random);
@@ -453,7 +465,7 @@ export function applyCommand(
           locationZone: target.locationZone,
           order: hold({
             kind: "talk_to", zone: target.locationZone, targetName: target.name,
-            label: `Going to convince ${target.name}`, goal: cmd.goal
+            label: `Going to convince ${target.name}`, goal: cmd.goal, ...(cmd.trip ? { trip: cmd.trip } : {})
           })
         },
         target,

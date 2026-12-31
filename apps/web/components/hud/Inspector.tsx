@@ -115,6 +115,7 @@ export function Inspector({
   if (!detail && !loading) return null;
 
   const place = detail ? detail.zoneLabel || ZONE_DISPLAY[detail.zone] || detail.zone : "";
+  const near = detail?.onTheWay ? "on the way to" : "at";
   const color = detail ? hex(detail.colorHex) : C.faint;
   // energy 0–100 (older servers don't send it yet: full)
   const live = detail ? energyNow(detail, now) : { value: MAX_STAMINA, charging: false };
@@ -157,7 +158,7 @@ export function Inspector({
           </div>
           {detail && (
             <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.4 }}>
-              {[detail.traits.slice(0, 2).join(", "), place && `at ${place}`].filter(Boolean).join(" · ")}
+              {[detail.traits.slice(0, 2).join(", "), place && `${near} ${place}`].filter(Boolean).join(" · ")}
             </div>
           )}
         </div>
@@ -176,10 +177,10 @@ export function Inspector({
             {detail.orderStatus
               ? <span style={pill("amber")}>{detail.orderStatus}</span>
               : <span style={pill("green")}>● Living freely</span>}
-            {place && <span style={{ fontSize: 12, color: C.muted }}>at {place}</span>}
+            {place && <span style={{ fontSize: 12, color: C.muted }}>{near} {place}</span>}
           </div>
 
-          {place && <Row label="Location">{placeEmoji ? `${placeEmoji} ` : ""}{place}</Row>}
+          {place && <Row label={detail.onTheWay ? "Going to" : "Location"}>{placeEmoji ? `${placeEmoji} ` : ""}{place}</Row>}
           <Row label="Popularity" info={popularityTip(detail.name)}>
             {popularityText(detail.rank, detail.villagerCount)}
           </Row>

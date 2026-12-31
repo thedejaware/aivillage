@@ -1,5 +1,7 @@
 import { MAX_STAMINA, isOrderActive, msToReach, type Twin } from "@aivillage/shared";
 
+const LOOK_AROUND_MS = 15_000;
+
 /**
  * A client saw the twin arrive for the order issued at `issuedAt`: energy starts
  * moving from now (see liveStamina). A twin sent home to rest stays asleep until
@@ -20,5 +22,7 @@ export function arrive(twin: Twin, issuedAt: string, now: Date): Twin | null {
     const done = now.getTime() + o.energyPhases.reduce((n, p) => n + p.ms, 0);
     if (done > Date.parse(o.holdUntil)) order.holdUntil = new Date(done).toISOString();
   }
+  // "go to the library, then the garden": a short look around, then the next one
+  if (o.kind === "go" && o.next?.length) order.holdUntil = new Date(now.getTime() + LOOK_AROUND_MS).toISOString();
   return { ...twin, order };
 }

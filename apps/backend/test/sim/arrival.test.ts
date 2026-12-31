@@ -48,3 +48,15 @@ describe("arrive", () => {
     expect(arrive({ ...tw, order: null }, T0.toISOString(), at(30_000))).toBeNull();
   });
 });
+
+describe("arrive: an order waits behind this one", () => {
+  it("a walk with something after it is over soon after arriving", () => {
+    const now = new Date("2026-12-31T12:00:00Z");
+    const order = { kind: "go" as const, zone: "library", targetName: null, label: "Heading to THE LIBRARY",
+      issuedAt: "2026-12-31T11:59:30.000Z", holdUntil: "2026-12-31T12:09:30.000Z" };
+    const twin = { id: "t", name: "Memo", stamina: 100 } as unknown as Twin;
+    const left = (o: object) => Date.parse(arrive({ ...twin, order: { ...order, ...o } }, order.issuedAt, now)!.order!.holdUntil) - now.getTime();
+    expect(left({ next: [{ type: "go", zone: "garden" }] })).toBe(15_000);
+    expect(left({})).toBe(570_000);
+  });
+});

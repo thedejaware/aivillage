@@ -19,6 +19,7 @@ import { ApprovalCard } from "../components/hud/ApprovalCard";
 import { InvitationCard, type InvitationAnswer } from "../components/hud/InvitationCard";
 import { CaptionBar } from "../components/hud/CaptionBar";
 import { captionMs, enqueueCaptions, type Caption } from "../lib/hud/captions";
+import { orderKeyOf, orderProgress } from "../lib/hud/orderProgress";
 import { C, Z, card } from "../components/hud/theme";
 
 const VillageCanvas = dynamic(() => import("../components/village/VillageCanvas"), { ssr: false });
@@ -28,7 +29,6 @@ const QUIET_FRAME_MS = 1100;
 const INSPECTOR_WIDTH = 340;
 
 const hexColor = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
-const orderKeyOf = (o: WorldTwinView["order"]) => (o ? `${o.kind}:${o.zone}:${o.targetName ?? ""}:${o.issuedAt ?? ""}` : "");
 
 interface Panel {
   twin: Twin | null;
@@ -95,7 +95,6 @@ export default function Page() {
   const [arrivedKey, setArrivedKey] = useState("");
   const arrivedKeyRef = useRef("");
   const [talkingKey, setTalkingKey] = useState("");
-  const [issued, setIssued] = useState<{ key: string; at: number }>({ key: "", at: 0 });
 
   myTwinIdRef.current = myTwinId;
 
@@ -372,17 +371,23 @@ export default function Page() {
   const myOrderKey = orderKeyOf(myOrder);
   const myOrderRef = useRef(myOrder);
   myOrderRef.current = myOrder;
+  const progress = orderProgress(myOrder, arrivedKey, talkingKey);
+
+  // the open card keeps up with the live world, not only with its own 15-second refresh
+  const shown = state?.twins.find((t) => t.id === selectedId);
+  const shownKey = shown ? `${shown.id}|${orderKeyOf(shown.order)}|${shown.order?.arrivedAt ?? ""}|${zoneOfTile(shown.col, shown.row)}` : "";
+  useEffect(() => {
+    if (shownKey && selectedIdRef.current) void loadDetail(selectedIdRef.current, true);
+  }, [shownKey, loadDetail]);
 
   useEffect(() => {
-    if (myOrderKey && issued.key !== myOrderKey) setIssued({ key: myOrderKey, at: Date.now() });
     if (!myOrderKey) {
       // order over: the same order given again later is a new trip
       arrivedKeyRef.current = "";
       setArrivedKey("");
       setTalkingKey("");
-      if (issued.key) setIssued({ key: "", at: 0 });
     }
-  }, [myOrderKey, issued.key]);
+  }, [myOrderKey]);
 
   // a caption line from my twin after it found its target = they're talking
   useEffect(() => {
@@ -393,7 +398,8 @@ export default function Page() {
     (twinId: string, status: string, issuedAt: string | null) => {
       const mine = twinId === myTwinId && myOrderRef.current;
       const key = mine ? orderKeyOf(myOrderRef.current!) : "";
-      const firstTime = mine && key !== arrivedKeyRef.current; // a remounted scene re-reports the same arrival
+      // a remounted scene, or a new page, re-reports the same arrival
+      const firstTime = mine && key !== arrivedKeyRef.current && !myOrderRef.current?.arrivedAt;
       if (firstTime) {
         arrivedKeyRef.current = key;
         setChatEvent({ id: `arrive-${Date.now()}`, text: `✅ ${status}` });
@@ -436,7 +442,7 @@ export default function Page() {
       (state?.twins ?? [])
         .map((t) => {
           const isMine = t.id === myTwinId;
-          const arrived = isMine && arrivedKey === orderKeyOf(t.order);
+          const arrived = Boolean(t.order?.arrivedAt) || (isMine && arrivedKey === orderKeyOf(t.order));
           const speaking = t.id === speakingId;
           return {
             id: t.id,
@@ -445,7 +451,7 @@ export default function Page() {
             zone: zoneOfTile(t.col, t.row),
             zoneLabel: ZONE_DISPLAY[zoneOfTile(t.col, t.row)] ?? "",
             tired: (t.stamina ?? MAX_STAMINA) < TIRED_BELOW,
-            status: speaking ? "💬 Talking" : t.order ? orderStatus(t.order, arrived || !!t.order.auto) : "Roaming",
+            status: speaking ? "💬 Talking" : t.order ? orderStatus(t.order, arrived) : "Roaming",
             tone: speaking ? ("blue" as const) : t.order ? ("amber" as const) : ("grey" as const),
             isMine,
             popularity: popularity.get(t.id)
@@ -520,7 +526,7 @@ export default function Page() {
           detail={
             // the server can't know when my twin arrived — the live world does
             detail && detail.id === myTwinId
-              ? { ...detail, orderStatus: myOrder ? orderStatus(myOrder, arrivedKey !== "" && arrivedKey === myOrderKey) : null }
+              ? { ...detail, orderStatus: myOrder ? orderStatus(myOrder, progress.arrived) : null, onTheWay: detail.onTheWay && !progress.arrived }
               : detail
           }
           loading={detailLoading && !detail}
@@ -555,9 +561,9 @@ export default function Page() {
             <OrderTracker
               twinName={myView.name}
               order={myOrder}
-              arrived={arrivedKey !== "" && arrivedKey === myOrderKey}
-              talking={talkingKey !== "" && talkingKey === myOrderKey}
-              issuedAt={issued.key === myOrderKey ? issued.at : null}
+              arrived={progress.arrived}
+              talking={progress.talking}
+              issuedAt={progress.issuedAt}
             />
           </div>
         )}
