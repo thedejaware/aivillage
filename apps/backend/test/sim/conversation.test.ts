@@ -182,3 +182,30 @@ describe("buildConversePrompt: passing on a message", () => {
     expect(buildConversePrompt({ a: twinA, b: twinB, scoreAtoB: 0, scoreBtoA: 0 })).not.toMatch(/deliver|pass on/i);
   });
 });
+
+describe("agreeing to do something together", () => {
+  const cafe = [{ zone: "maker_space" as const, name: "THE CAFÉ", free: 4, actions: [{ id: "eat", label: "eat something", stamina: 5, refill: false, tiring: false }] }];
+  const pair = { a: twinA, b: twinB, scoreAtoB: 0, scoreBtoA: 0 };
+  const said = (over: object) => JSON.stringify({ ...JSON.parse(validResponse), ...over });
+
+  it("asks for a clear yes and lists the places they can go to", () => {
+    const p = buildConversePrompt({ ...pair, places: cafe });
+    expect(p).toContain("- maker_space (THE CAFÉ): eat");
+    expect(p).toMatch(/both have clearly said yes/);
+  });
+  it("when they can't leave, the AI is told that nobody agrees to go", () => {
+    expect(buildConversePrompt({ ...pair, places: [] })).toContain("can't go off together right now");
+  });
+  it("tells the AI who is tired", () => {
+    expect(buildConversePrompt({ ...pair, b: { ...twinB, stamina: 5 }, places: cafe })).toMatch(/Murat is tired/);
+    expect(buildConversePrompt({ ...pair, places: cafe })).not.toMatch(/is tired/);
+  });
+  it("a plan counts only with agreed: true, and only at a place it was offered", () => {
+    const plan = [{ zone: "maker_space", action: "eat" }];
+    expect(parseConversation(said({ agreed: true, plan }), "Lena", "Murat", cafe).plan).toMatchObject([{ zone: "maker_space", action: "eat" }]);
+    expect(parseConversation(said({ agreed: "maybe", plan }), "Lena", "Murat", cafe).plan).toBeNull();
+    expect(parseConversation(said({ plan }), "Lena", "Murat", cafe).plan).toBeNull();
+    expect(parseConversation(said({ agreed: true, plan: [{ zone: "gym", action: "work_out" }] }), "Lena", "Murat", cafe).plan).toBeNull();
+    expect(parseConversation(said({ agreed: true, plan }), "Lena", "Murat").plan).toBeNull();
+  });
+});

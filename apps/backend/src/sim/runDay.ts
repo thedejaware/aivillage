@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  toWorldState, DEFAULT_ZONES, DAILY_ENERGY, labelFor, isOrderActive,
+  captionMs, toWorldState, DEFAULT_ZONES, DAILY_ENERGY, labelFor, isOrderActive,
   resolveAction, findAction, consentGiven, actHoldMs,
   type WorldState, type Twin, type Memory, type Structure, type LlmClient,
   type BeatResult, type SocialMove
@@ -16,12 +16,16 @@ import { DrizzleConversationRepository, twinRefs, type NewConversation } from ".
 import { spendBeat } from "../economy/energy.js";
 import { planBeat } from "../agent/planner.js";
 import { converse } from "./conversation.js";
+import { placesForBoth } from "./orderedTalk.js";
+import type { AgreedPlan } from "./together.js";
 import { isBusyNow, isSettledNow, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
 import { plainStory, storyOr } from "./story.js";
 
 export interface DayResult {
   /** One WorldState snapshot per beat — the client plays these back over time. */
   frames: WorldState[];
+  /** talks that ended with a yes to doing something together: start them with leaveTogether */
+  agreed: AgreedPlan[];
   structuresBuilt: number; // kept for API compat; the v2 loop is social, not construction
 }
 
@@ -131,6 +135,7 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
   const newMemories: Memory[] = [];
   /** Full conversations for the Talks tab, saved with the memories at the end. */
   const newConversations: NewConversation[] = [];
+  const agreed: AgreedPlan[] = [];
   const says: Record<string, string> = {};
   const frames: WorldState[] = [];
 
@@ -302,8 +307,10 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
         try {
           // Café (maker_space): actor at {dc:-0.8, dr:+0.3}, target at {dc:+0.6, dr:-0.3}.
           const venue = sceneVenue(w.twin, targetTwin, "maker_space");
+          // whoever follows the player's order stays with it, whatever they talk about
+          const free = ![w.twin, targetTwin].some((t) => isOrderActive(t.order, runStartedAt) && !t.order!.auto);
           const convo = await converse(
-            { a: w.twin, b: targetTwin, zone: venue, scoreAtoB: scoreOf(w.twin.id, targetTwin.id), scoreBtoA: scoreOf(targetTwin.id, w.twin.id) },
+            { a: w.twin, b: targetTwin, zone: venue, places: free ? placesForBoth(loaded, w.twin, targetTwin, runStartedAt) : [], scoreAtoB: scoreOf(w.twin.id, targetTwin.id), scoreBtoA: scoreOf(targetTwin.id, w.twin.id) },
             llm
           );
           const crossA = await shift(w.twin.id, targetTwin.id, convo.deltaAtoB);
@@ -312,6 +319,10 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
           const theirLine = convo.lines.filter((l) => l.speaker === targetTwin.name).pop();
           if (myLine) says[w.twin.id] = `"${myLine.text}"`;
           if (theirLine) says[targetTwin.id] = `"${theirLine.text}"`;
+          if (convo.plan) {
+            const readMs = [myLine, theirLine].reduce((sum, l) => sum + (l ? captionMs(l.text) : 0), 0);
+            agreed.push({ twinIds: [w.twin.id, targetTwin.id], plan: convo.plan, startedAt: runStartedAt.getTime(), readyAt: Date.now() + readMs });
+          }
           const summary = convo.moment ?? `${w.twin.name} and ${targetTwin.name} talked: "${(myLine ?? convo.lines[0]).text}"`;
           w.recent.push(remember(w.twin.id, "chat", summary, convo.moment ? 2 : 1));
           remember(targetTwin.id, "chat", summary, convo.moment ? 2 : 1);
@@ -469,5 +480,5 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
     }
   }
 
-  return { frames, structuresBuilt: 0 };
+  return { frames, agreed, structuresBuilt: 0 };
 }

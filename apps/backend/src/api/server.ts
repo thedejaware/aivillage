@@ -4,11 +4,12 @@ import express, { type Response } from "express";
 import cors from "cors";
 import { Server as IOServer } from "socket.io";
 import { MAIN_MIX, MOMENT_MIX, isMainTwin, outcomeLine, pickWeighted, type InvitationView, type LlmClient, type VillageSettings } from "@aivillage/shared";
-import { runDay } from "../sim/runDay.js";
+import { runDay, type DayResult } from "../sim/runDay.js";
+import { leaveTogether } from "../sim/together.js";
 import { startWorldClock } from "../sim/worldClock.js";
 import { startNextStepLoop } from "../sim/nextStepLoop.js";
 import { chatWithTwin, chatHistory, releaseTwin } from "../chat/twinChat.js";
-import { endTalkOrder, talkOf, talkOnArrival, TalkScheduler, type PendingTalk } from "../sim/orderedTalk.js";
+import { endTalkOrder, runPlainTalk, talkOf, TalkScheduler, type PendingTalk } from "../sim/orderedTalk.js";
 import { TalkRegistry } from "../sim/talkRegistry.js";
 import { runPersuasion } from "../sim/persuasion.js";
 import { InvitationBox, applyInvitationAnswer, mainCanBeInvited, startInvitation } from "../sim/invitations.js";
@@ -53,6 +54,11 @@ io.on("connection", async (socket) => {
 const emitWorld = async () => io.emit("world", await buildWorldState());
 /** is any browser showing the village right now? No AI work otherwise. */
 const isWatched = () => io.engine.clientsCount > 0;
+/** Show a drama beat; twins that agreed to do something in it go once it has been read. */
+function showDay({ frames, agreed }: DayResult): void {
+  if (frames.length > 0) io.emit("day", { frames });
+  for (const plan of agreed) void leaveTogether(plan, { db: getDb(), emitWorld }).catch((e) => console.error("going together failed:", e));
+}
 
 // ---- live talks (persuasions) and the invitation card ----
 const registry = new TalkRegistry();
@@ -286,8 +292,7 @@ app.post("/api/approvals/:id/resolve", async (req, res) => {
     if (updated.status === "approved" && llm) {
       void (async () => {
         try {
-          const { frames } = await runDay(llm, { onlyTwinId: updated.twinId, beats: 1 });
-          io.emit("day", { frames });
+          showDay(await runDay(llm, { onlyTwinId: updated.twinId, beats: 1 }));
         } catch (e) {
           console.error("catch-up run failed:", e);
         }
@@ -313,12 +318,7 @@ const talks = new TalkScheduler((twinId, talk) => {
       return;
     }
     if (talk.kind === "persuade") return persuade(twinId, talk, llm);
-    const frames = await talkOnArrival(twinId, talk.targetId, llm);
-    if (frames.length > 0) io.emit("day", { frames });
-    // the order ends with the last line: show it then
-    const left = Date.parse((await new DrizzleTwinRepository(getDb()).getById(twinId))?.order?.holdUntil ?? "") - Date.now();
-    if (frames.length > 0 && left > 0) setTimeout(() => void emitWorld().catch(() => {}), left + 100);
-    else await emitWorld();
+    await runPlainTalk(twinId, talk.targetId, { db: getDb(), llm, emitWorld, emitFrames: (frames) => io.emit("day", { frames }) });
   })().catch((e) => console.error("talk failed:", e));
 });
 
@@ -419,8 +419,7 @@ app.post("/api/chat", async (req, res) => {
       lastReactionAt.set(result.twinId, Date.now());
       void (async () => {
         try {
-          const { frames } = await runDay(llm, { onlyTwinId: result.twinId, beats: 1 });
-          io.emit("day", { frames });
+          showDay(await runDay(llm, { onlyTwinId: result.twinId, beats: 1 }));
         } catch (e) {
           console.error("chat reaction beat failed:", e);
         }
@@ -580,8 +579,7 @@ ensureLocalOwner(getDb())
           runBeat: async (ids, nudgeBigMove) => {
             claimTwins(ids); // the next-step loop leaves them alone meanwhile
             try {
-              const { frames } = await runDay(llm, { onlyTwinIds: ids, beats: 1, nudgeBigMove });
-              if (frames.length > 0) io.emit("day", { frames });
+              showDay(await runDay(llm, { onlyTwinIds: ids, beats: 1, nudgeBigMove }));
             } finally {
               releaseTwins(ids);
             }

@@ -39,7 +39,7 @@ const convo = JSON.stringify({
 
 describe("talkOnArrival", () => {
   it("plays the conversation line by line, next to the target", async () => {
-    const frames = await talkOnArrival(memoId, raviId, new CannedLlmClient([convo]), tdb.db);
+    const { frames } = await talkOnArrival(memoId, raviId, new CannedLlmClient([convo]), tdb.db);
     expect(frames.length).toBe(3);
     const says = frames.map((f) => {
       const speaker = f.twins.find((t) => t.say && t.say.includes(["My owner", "Well, hi", "Coffee"][frames.indexOf(f)]));
@@ -83,7 +83,7 @@ describe("talkOnArrival", () => {
   });
 
   it("returns no frames when the brain fails, instead of throwing", async () => {
-    const frames = await talkOnArrival(memoId, raviId, new CannedLlmClient(["not json"]), tdb.db);
+    const { frames } = await talkOnArrival(memoId, raviId, new CannedLlmClient(["not json"]), tdb.db);
     expect(frames).toEqual([]);
   });
 });

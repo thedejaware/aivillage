@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   INVITE_ANSWER_MS, PERSUASION_MAX_CALLS, PERSUASION_MAX_MS, TIRED_BELOW,
-  actHoldMs, captionMs, findAction, isMainTwin, isOrderActive, isTired, labelFor, outcomeLine, placeOf, resolveAction,
-  type LlmClient, type OwnerOrder, type PersuasionOutcome, type TalkLinesEvent, type TalkStateEvent, type Twin, type TwinCommand
+  captionMs, findAction, isMainTwin, isOrderActive, isTired, labelFor, outcomeLine, placeOf,
+  type LlmClient, type PersuasionOutcome, type TalkLinesEvent, type TalkStateEvent, type Twin, type TwinCommand
 } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
 import { DrizzleTwinRepository } from "../db/twinRepository.js";
@@ -13,8 +13,8 @@ import { placeOptions, type NextStep, type PlaceOption } from "../agent/nextStep
 import { ownLifeLines } from "../agent/identity.js";
 import { OWNER_FACT_KIND } from "../chat/twinChat.js";
 import { applyCommand, normalizeZone } from "../chat/commands.js";
-import { dishNamed, isTiring, orderEnergy, orderOver, settled, staminaOf, withDish } from "./activity.js";
-import { setQueuedSteps } from "./stepQueue.js";
+import { orderOver, staminaOf } from "./activity.js";
+import { goTogether, parsePlan, planPlaceLines } from "./together.js";
 import { bothAtLine, placeNow } from "./whereabouts.js";
 import type { TalkControl, TalkRegistry } from "./talkRegistry.js";
 
@@ -121,7 +121,7 @@ export function buildPersuasionPrompt(s: PersuasionPromptInput): string {
     `Outcome: "yes" = ${B} agrees now; "condition" = yes, but after something (put it in "condition", e.g. "after I finish my pasta"); "no"; "later" = maybe later. While the talk goes on: "done": false and "outcome": null.`,
     `"plan": for an activity, up to ${MAX_PLAN_STEPS} steps they do together on yes [{"zone","action","dish"}] ("dish" only for cook), from these places:`,
     ...(places.length > 0
-      ? places.map((p) => `- ${p.zone} (${p.name}): ${p.actions.map((a) => a.id).join(", ")}`)
+      ? planPlaceLines(places)
       : [`- (no place has room right now: use null)`]),
     `Otherwise "plan": null.`,
     `"feeling": for a goal about feelings ("forgive Ravi"): {"toward":"<name>","delta":n} — how ${B}'s feeling toward that person changes on yes, n in [-20,20]. Otherwise null.`,
@@ -135,25 +135,6 @@ export function buildPersuasionPrompt(s: PersuasionPromptInput): string {
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 const clamp20 = (v: unknown): number => Math.max(-20, Math.min(20, typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0));
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
-/** One plan step from the AI, or null when the place or action isn't one we have. */
-function toStep(raw: unknown, places: PlaceOption[]): NextStep | null {
-  if (!raw || typeof raw !== "object") return null;
-  const o = raw as Record<string, unknown>;
-  const zoneRaw = str(o.zone);
-  const actionRaw = str(o.action);
-  const actionId = actionRaw ? findAction(actionRaw)?.id ?? null : null;
-  if (actionRaw && !actionId) return null;
-  const place = zoneRaw
-    ? places.find((p) => same(p.zone, zoneRaw) || same(p.name, zoneRaw))
-    : places.find((p) => p.actions.some((a) => a.id === actionId));
-  if (!place) return null;
-  const action = actionId ? place.actions.find((a) => a.id === actionId)?.id : place.actions[0]?.id;
-  if (!action) return null;
-  const step: NextStep = { zone: place.zone, action, partner: null, narrative: "" };
-  const dish = action === "cook" ? dishNamed(str(o.dish) ?? "") : null;
-  return dish ? { ...step, dish } : step;
-}
 
 /** Read one AI answer. Throws when it has no line we can play. */
 export function parsePersuasionChunk(raw: string, names: string[], places: PlaceOption[]): PersuasionChunk {
@@ -171,9 +152,6 @@ export function parsePersuasionChunk(raw: string, names: string[], places: Place
   if (lines.length === 0) throw new Error("persuasion answer has no valid line");
 
   const outcome = OUTCOMES.find((x) => x === obj.outcome) ?? null;
-  const steps = Array.isArray(obj.plan)
-    ? obj.plan.map((p) => toStep(p, places)).filter((x): x is NextStep => x !== null).slice(0, MAX_PLAN_STEPS)
-    : [];
   const f = obj.feeling && typeof obj.feeling === "object" ? (obj.feeling as Record<string, unknown>) : null;
   const toward = f ? str(f.toward) : null;
 
@@ -183,7 +161,7 @@ export function parsePersuasionChunk(raw: string, names: string[], places: Place
     outcome,
     condition: str(obj.condition),
     goal: str(obj.goal),
-    plan: steps.length > 0 ? steps : null,
+    plan: parsePlan(obj.plan, places, MAX_PLAN_STEPS),
     feeling: toward ? { toward, delta: clamp20(f!.delta) } : null,
     deltaAtoB: clamp20(obj.deltaAtoB),
     deltaBtoA: clamp20(obj.deltaBtoA),
@@ -394,25 +372,6 @@ export async function runPersuasion(
   return { outcome: totals.outcome, lines: totals.lines.length, calls };
 }
 
-/** An automatic act order for one plan step, done with `partnerName`. */
-function stepOrder(who: Twin, step: NextStep, partnerName: string | null, now: Date): OwnerOrder | null {
-  let res = resolveAction({ action: step.action, target: partnerName });
-  if (!res.ok) res = resolveAction({ action: placeOf(step.zone)?.mainAction ?? "sit" });
-  if (!res.ok) return null;
-  const action = withDish(res.action, step.dish);
-  return {
-    ...orderEnergy(staminaOf(who, now), action, step.zone),
-    kind: "act",
-    auto: true,
-    zone: step.zone,
-    targetName: partnerName,
-    label: partnerName ? `${action.label} with ${partnerName}` : action.label,
-    issuedAt: now.toISOString(),
-    holdUntil: new Date(now.getTime() + actHoldMs(action)).toISOString(),
-    action: { ...action, targetName: partnerName }
-  };
-}
-
 /** "Take Sena to the garden", and she won't come: the twin goes there alone. */
 async function goAlone(db: DB, twinId: string, now: Date): Promise<void> {
   const repo = new DrizzleTwinRepository(db);
@@ -453,8 +412,6 @@ function planFromGoal(goal: string | null): NextStep[] | null {
   return place ? [{ zone: place.zone, action: place.mainAction, partner: null, narrative: "" }] : null;
 }
 
-const SLEEP_STEP: NextStep = { zone: "home", action: "sleep", partner: null, narrative: "" };
-
 /**
  * What the talk changes: on yes (or yes-with-a-condition) everyone does the plan
  * together; a yes about feelings changes the target's feeling; every outcome
@@ -476,31 +433,9 @@ export async function applyPersuasionOutcome(
   const planned = planFromTrip(persuader.order?.trip) ??
     (r.plan && r.plan.length > 0 ? r.plan : agreed && !r.feeling ? planFromGoal(r.goal) : null);
   /** members who got a new order now (the others' trip to the talk is over) */
-  const moved = new Set<string>();
-  if (agreed && planned) {
-    for (const m of members) {
-      const partner = members.find((x) => x.id !== m.id)!.name;
-      const plan = planned.map((s) => ({ ...s, partner, narrative: s.narrative || `${m.name} goes with ${partner}.` }));
-      const order = m.order;
-      const active = isOrderActive(order, now);
-      const cooking = active && order!.action?.id === "cook"; // a started meal always finishes
-      // a newer order of the player's own wins (the trip to the talk itself doesn't count)
-      const playerOrder = active && !order!.auto && order!.kind !== "talk_to";
-      if (cooking || playerOrder || (m.id === target.id && r.outcome === "condition")) {
-        setQueuedSteps(m.id, plan);
-        continue;
-      }
-      if (isTired(staminaOf(m, now)) && isTiring(findAction(plan[0].action) ?? null, plan[0].zone)) {
-        setQueuedSteps(m.id, [SLEEP_STEP, ...plan]); // sleep first, then join
-        continue;
-      }
-      const next = stepOrder(m, plan[0], partner, now);
-      if (!next) continue;
-      await repo.save({ ...settled(m, now), locationZone: plan[0].zone, order: { ...next, ...(order?.kind === "talk_to" && order.next ? { next: order.next } : {}) } });
-      moved.add(m.id);
-      setQueuedSteps(m.id, plan.slice(1));
-    }
-  }
+  const moved = agreed && planned
+    ? await goTogether(db, members, planned, now, r.outcome === "condition" ? target.id : undefined)
+    : new Set<string>();
 
   // the walk over to talk is done: whoever came for the talk is free again
   await freeWalkers(db, members.filter((m) => !moved.has(m.id)), members.map((m) => m.name), now, since);
