@@ -1,4 +1,4 @@
-import type { Appearance, Chattiness, ModelPrice, Twin, VillageInfo } from "@aivillage/shared";
+import type { Appearance, Chattiness, FamilyRole, ModelPrice, Twin, VillageInfo } from "@aivillage/shared";
 import { errorText, type TwinPatchBody } from "./twins";
 
 export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -48,6 +48,10 @@ export const patchTwin = (id: string, b: TwinPatchBody) => call<Twin>(`/api/twin
 export const activateTwin = (id: string) => call<Twin>(`/api/twins/${id}/activate`, { method: "POST" });
 export const deactivateTwin = (id: string) => call<Twin>(`/api/twins/${id}/deactivate`, { method: "POST" });
 export const deleteTwin = (id: string) => call<{ deleted: true }>(`/api/twins/${id}`, { method: "DELETE" });
+export const removeAllTwins = () => call<{ removed: number }>("/api/village/clear", { method: "POST" });
+/** `role` = what the twin is to the relative ("mother"), `back` = the relative to the twin ("son"). */
+export const saveFamily = (b: { twinId: string; relativeId: string; role: FamilyRole; back: FamilyRole }) => call<{ saved: true }>("/api/family", { method: "PUT", body: b });
+export const removeFamily = (twinId: string, relativeId: string) => call<{ removed: true }>(`/api/family/${twinId}/${relativeId}`, { method: "DELETE" });
 export const fillRandomVillagers = (count?: number) =>
   call<{ created: Twin[] }>("/api/villagers/random", { method: "POST", body: count ? { count } : {} });
 

@@ -49,6 +49,16 @@ export function patchFor(t: TwinSummary, v: TwinFormValues): TwinPatchBody {
   return out;
 }
 
+/** Who "Remove all twins" takes, for the question before it: hidden twins are easy to forget. */
+export function removeAllCount(twins: Pick<TwinSummary, "active">[]): string {
+  if (twins.length === 1) return "the only twin";
+  const hidden = twins.filter((t) => !t.active).length;
+  const all = `all ${twins.length} twins`;
+  if (hidden === 0) return all;
+  if (hidden === twins.length) return `${all}, all of them hidden`;
+  return `${all}: ${twins.length - hidden} living in the village and ${hidden} hidden`;
+}
+
 export function initialOf(name: string): string {
   const c = name.trim().charAt(0);
   return c ? c.toUpperCase() : "?";

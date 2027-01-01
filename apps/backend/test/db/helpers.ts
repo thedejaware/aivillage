@@ -1,5 +1,6 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import { makeDb, type DB } from "../../src/db/client.js";
+import { ensureTables } from "../../src/db/ensureTables.js";
 
 const CREATE_SQL = `
   create extension if not exists "pgcrypto";
@@ -117,5 +118,6 @@ export async function startTestDb(): Promise<TestDb> {
   const db = makeDb(container.getConnectionUri());
   // @ts-expect-error drizzle exposes the underlying client via session.client
   await db.session.client.unsafe(CREATE_SQL);
+  await ensureTables(db); // what the server adds to a village made before these tables existed
   return { db, stop: async () => { await container.stop(); } };
 }

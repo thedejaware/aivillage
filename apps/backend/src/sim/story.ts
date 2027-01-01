@@ -17,11 +17,17 @@ export function plainStory(name: string, zone: string, label: string, partner: s
   return `${name} went to ${placeName(zone)} to ${doing(label)}${partner ? ` with ${partner}` : ""}.`;
 }
 
-/** The AI wrote its story before anything happened: one that names a villager who isn't part of it can't be told. */
+/** Words about the hour or the light. */
+const TIME_WORDS = /\b(?:sun|sunny|sunlight|sunlit|sunshine|sunrise|sunset|daylight|dawn|dusk|morning|noon|midday|afternoon|evening|tonight|night|midnight|moon|moonlight|moonlit|starlight|starry|starlit|dark|darkness|twilight|lamps?|lamplight|lamplit|lanterns?)\b/i;
+
+/**
+ * The AI wrote its story before anything happened: one that names a villager who isn't part of it,
+ * or tells the light (it happens hours of village time later), can't be told.
+ */
 export function storyOr(plain: string, narrative: string, others: string[], partner: string | null): string {
   const text = narrative.trim();
   const named = (n: string) => new RegExp(`\\b${n.split(" ")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text);
-  return text && !others.some((n) => n !== partner && named(n)) ? text : plain;
+  return text && !TIME_WORDS.test(text) && !others.some((n) => n !== partner && named(n)) ? text : plain;
 }
 
 /** How an activity went, when its order is over at `at`. */
@@ -31,7 +37,7 @@ export function endingOf(o: OwnerOrder, at: Date): Ending {
   if (o.action && !placeOf(o.action.place)) return "done"; // a hug happens on arrival
   // sleeping and cooking end when the order does; the rest once it took its time
   const fixedLength = o.zone !== "home" && o.zone !== "kitchen";
-  return fixedLength && o.action && at.getTime() - Date.parse(o.arrivedAt) >= o.action.seconds * 1000 ? "done" : "left early";
+  return fixedLength && o.action && at.getTime() - Date.parse(o.arrivedAt) >= (o.action.seconds * 1000) / (o.pace ?? 1) ? "done" : "left early";
 }
 
 /** What `name` remembers of it; null when nothing happened. */

@@ -2,6 +2,7 @@ import { desc, lt, notInArray } from "drizzle-orm";
 import { colorForId, CONVERSATIONS_KEPT, type ConversationView } from "@aivillage/shared";
 import type { DB } from "./client.js";
 import { conversations } from "./schema.js";
+import { isRemoved } from "./removedTwins.js";
 
 export type NewConversation = Omit<ConversationView, "id" | "createdAt"> & { createdAt?: string };
 
@@ -13,8 +14,9 @@ export function twinRefs(twins: { id: string; name: string }[]): ConversationVie
 export class DrizzleConversationRepository {
   constructor(private readonly db: DB, private readonly keep = CONVERSATIONS_KEPT) {}
 
-  /** Save one conversation, then drop the oldest beyond `keep`. */
-  async add(c: NewConversation): Promise<ConversationView> {
+  /** Save one conversation, then drop the oldest beyond `keep`. Null = not saved: everyone in it was deleted meanwhile. */
+  async add(c: NewConversation): Promise<ConversationView | null> {
+    if (c.twins.length > 0 && c.twins.every((t) => isRemoved(t.id))) return null;
     const [row] = await this.db.insert(conversations).values({
       // set here (ms precision) so a row's ISO time is an exact paging cursor
       createdAt: c.createdAt ? new Date(c.createdAt) : new Date(),

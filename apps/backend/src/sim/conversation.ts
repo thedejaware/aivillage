@@ -1,9 +1,11 @@
 import type { LlmClient, Twin } from "@aivillage/shared";
-import { isTired, labelFor, type ConversationResult } from "@aivillage/shared";
+import { isTired, type ConversationResult } from "@aivillage/shared";
 import type { NextStep, PlaceOption } from "../agent/nextStepPlanner.js";
 import { staminaOf } from "./activity.js";
 import { parsePlan, planPlaceLines } from "./together.js";
 import { bothAtLine } from "./whereabouts.js";
+import { timeLine } from "./villageTime.js";
+import { otherFamilyLines, relationLines, type Family } from "../agent/family.js";
 
 export interface ConversePair {
   a: Twin;
@@ -16,6 +18,10 @@ export interface ConversePair {
   message?: string | null;
   /** where they can go together if they agree to (places with room for both); empty = they can't leave */
   places?: PlaceOption[];
+  /** who is family in the village */
+  family?: Family;
+  /** when they talk (default: now) */
+  now?: Date;
 }
 
 /** A talk, and what both agreed to go and do together now (null = nothing). */
@@ -27,15 +33,15 @@ export function buildConversePrompt(p: ConversePair): string {
   const { a, b, scoreAtoB, scoreBtoA } = p;
   const message = p.message?.trim();
   const places = p.places ?? [];
-  const labelAtoB = labelFor(scoreAtoB);
-  const labelBtoA = labelFor(scoreBtoA);
   return [
     `You are writing a short in-character social exchange between two village residents.`,
     ``,
     `${a.name}: traits [${a.traits.join(", ") || "none"}], goals [${a.goals.join(", ") || "none"}].`,
     `${b.name}: traits [${b.traits.join(", ") || "none"}], goals [${b.goals.join(", ") || "none"}].`,
     ``,
-    `Current relationship: ${a.name} sees ${b.name} as a ${labelAtoB} (score ${scoreAtoB}). ${b.name} sees ${a.name} as a ${labelBtoA} (score ${scoreBtoA}).`,
+    ...relationLines("Current relationship", a, b, scoreAtoB, scoreBtoA, p.family),
+    ...otherFamilyLines([a, b], p.family, [a, b]),
+    timeLine(p.now),
     ...(p.zone ? [bothAtLine(a.name, b.name, p.zone)] : []),
     ...[a, b].filter((t) => isTired(staminaOf(t))).map((t) => `${t.name} is tired and can't do anything tiring now.`),
     ...(places.length === 0 ? [`They can't go off together right now, so neither of them agrees to that.`] : []),

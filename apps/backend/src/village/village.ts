@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import {
-  MAX_TWINS, validateAppearance, DAILY_ENERGY, MAX_STAMINA, isOrderActive, LAYOUT_VERSION, DEFAULT_ZONES,
+  MAX_TWINS, isFamilyRole, rolesFit, validateAppearance, DAILY_ENERGY, MAX_STAMINA, isOrderActive, LAYOUT_VERSION, DEFAULT_ZONES,
   type Appearance, type Twin, type TwinRole, type TwinSummary, type VillageInfo
 } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
-import { users, twins, memories, relationships, chatMessages, approvals, structures } from "../db/schema.js";
+import {
+  users, twins, memories, relationships, chatMessages, approvals, structures, projects, conversations
+} from "../db/schema.js";
+import { markRemoved, unmarkRemoved } from "../db/removedTwins.js";
 import { DrizzleTwinRepository } from "../db/twinRepository.js";
+import { DrizzleFamilyRepository } from "../db/familyRepository.js";
 import { DrizzleSettingsRepository } from "../db/settingsRepository.js";
 import { clearQueuedSteps } from "../sim/stepQueue.js";
 import { settled } from "../sim/activity.js";
@@ -53,7 +57,8 @@ export async function villageInfo(db: DB): Promise<VillageInfo> {
     aiConfigured: (await new DrizzleSettingsRepository(db).get()) !== null,
     twins: all.map(summary),
     livingCount: all.filter((t) => t.active).length,
-    maxTwins: MAX_TWINS
+    maxTwins: MAX_TWINS,
+    family: await new DrizzleFamilyRepository(db).listAll()
   };
 }
 
@@ -140,6 +145,19 @@ export async function updateTwin(db: DB, id: string, patch: TwinPatch): Promise<
   return updated;
 }
 
+/** "Nermin is Deniz's mother, and Deniz is Nermin's son": set or change the link between two twins. */
+export async function setFamily(db: DB, l: { twinId: string; relativeId: string; role: unknown; back: unknown }): Promise<void> {
+  if (!isFamilyRole(l.role) || !isFamilyRole(l.back) || !rolesFit(l.role, l.back)) throw new VillageError("invalid", "these two words don't fit together");
+  if (l.twinId === l.relativeId) throw new VillageError("invalid", "a twin can't be its own family");
+  const everyone = await new DrizzleTwinRepository(db).listEverything();
+  if (![l.twinId, l.relativeId].every((id) => everyone.some((t) => t.id === id))) throw new VillageError("not_found", "no such twin");
+  await new DrizzleFamilyRepository(db).save({ aId: l.twinId, bId: l.relativeId, aRole: l.role, bRole: l.back });
+}
+
+export async function removeFamily(db: DB, twinId: string, relativeId: string): Promise<void> {
+  await new DrizzleFamilyRepository(db).remove(twinId, relativeId);
+}
+
 /** Hide the twin from the village; everything about it is kept. */
 export async function deactivateTwin(db: DB, id: string): Promise<Twin> {
   const t = await mustGet(db, id);
@@ -168,18 +186,46 @@ export async function activateTwin(db: DB, id: string): Promise<Twin> {
   return updated;
 }
 
-/** Remove the twin and everything about it: memories, feelings, chat, approvals. */
+/** Run a removal; from its start, answers still on their way can't save these twins again. */
+async function removing<T>(ids: string[], remove: () => Promise<T>): Promise<T> {
+  markRemoved(ids);
+  try {
+    return await remove();
+  } catch (e) {
+    unmarkRemoved(ids);
+    throw e;
+  }
+}
+
+/** Remove the twin and everything about it: memories, feelings, chat, approvals (family links go with the row). */
 export async function deleteTwin(db: DB, id: string): Promise<void> {
   await mustGet(db, id);
-  await db.transaction(async (tx) => {
+  await removing([id], () => db.transaction(async (tx) => {
     await tx.delete(memories).where(eq(memories.twinId, id));
     await tx.delete(relationships).where(or(eq(relationships.fromTwinId, id), eq(relationships.toTwinId, id)));
     await tx.delete(chatMessages).where(eq(chatMessages.twinId, id));
     await tx.delete(approvals).where(eq(approvals.twinId, id));
     await tx.update(structures).set({ builtByTwinId: null }).where(eq(structures.builtByTwinId, id));
     await tx.delete(twins).where(and(eq(twins.id, id)));
-  });
+  }));
   clearQueuedSteps(id);
+}
+
+/**
+ * Empty the village: every twin (hidden ones too) and everything they did —
+ * memories, feelings, chat, approvals, talks and old buildings. The owner and
+ * the AI settings stay, so a new player can start. Returns how many twins went.
+ */
+export async function deleteAllTwins(db: DB): Promise<number> {
+  const ids = (await new DrizzleTwinRepository(db).listEverything()).map((t) => t.id);
+  const gone = await removing(ids, () => db.transaction(async (tx) => {
+    // the village may be running: nobody writes about a twin between these deletes
+    await tx.execute(sql`lock table twins in exclusive mode`);
+    for (const table of [memories, relationships, chatMessages, approvals, conversations, structures, projects]) await tx.delete(table);
+    return (await tx.delete(twins).returning({ id: twins.id })).length;
+  }));
+  clearQueuedSteps();
+  return gone;
 }
 
 /**

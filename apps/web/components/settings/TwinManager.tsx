@@ -1,18 +1,20 @@
 "use client";
 
 /**
- * Everyone who lives in the village (and the hidden ones): add, edit look,
- * activate / deactivate, delete, fill with random villagers.
+ * Everyone who lives in the village (and the hidden ones): add, edit look, family,
+ * activate / deactivate, delete, fill with random villagers, remove everyone.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_TWINS, type TwinSummary, type VillageInfo } from "@aivillage/shared";
 import { C, FONT, barStyle, pill } from "../hud/theme";
 import {
-  activateTwin, createTwin, deactivateTwin, deleteTwin, fillRandomVillagers, getVillage, messageOf, patchTwin
+  activateTwin, createTwin, deactivateTwin, deleteTwin, fillRandomVillagers, getVillage, messageOf, patchTwin, removeAllTwins
 } from "../../lib/settings/api";
-import { goalOf, patchFor, personalityOf, roleLabel, sortTwins, type TwinFormValues } from "../../lib/settings/twins";
+import { goalOf, patchFor, personalityOf, removeAllCount, roleLabel, sortTwins, type TwinFormValues } from "../../lib/settings/twins";
+import { relativesOf } from "../../lib/settings/family";
 import AvatarBuilder from "./AvatarBuilder";
+import FamilyEditor from "./FamilyEditor";
 import { Button, ConfirmDialog, Modal, Notice, SettingsStyle, TwinThumb, helpText, panel, sectionTitle } from "./ui";
 
 export interface TwinManagerProps {
@@ -26,7 +28,9 @@ type Dialog =
   | { kind: "pickRole" }
   | { kind: "add"; role: "main" | "villager" }
   | { kind: "edit"; twin: TwinSummary }
-  | { kind: "delete"; twin: TwinSummary };
+  | { kind: "family"; twin: TwinSummary }
+  | { kind: "delete"; twin: TwinSummary }
+  | { kind: "removeAll" };
 
 export default function TwinManager({ onChange, addRole }: TwinManagerProps) {
   const [info, setInfo] = useState<VillageInfo | null>(null);
@@ -127,6 +131,24 @@ export default function TwinManager({ onChange, addRole }: TwinManagerProps) {
     }
   };
 
+  const removeAll = async () => {
+    setDeleting(true);
+    setDialogError(null);
+    try {
+      const { removed } = await removeAllTwins();
+      close();
+      setMessage({
+        ok: true,
+        text: `${removed === 1 ? "1 twin was" : `${removed} twins were`} removed. The village is empty. Go to the village to build a new twin.`
+      });
+      await reload();
+    } catch (e) {
+      setDialogError(messageOf(e));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const openAdd = () => {
     setMessage(null);
     setDialog(addRole ? { kind: "add", role: addRole } : { kind: "pickRole" });
@@ -169,6 +191,16 @@ export default function TwinManager({ onChange, addRole }: TwinManagerProps) {
             >
               🎲 Fill with random villagers
             </Button>
+            {/* not in the setup wizard: there the player is just building the village */}
+            {!addRole && (
+              <Button
+                kind="dangerSoft"
+                disabled={!info || info.twins.length === 0 || filling || busyId !== null}
+                onClick={() => { setMessage(null); setDialogError(null); setDialog({ kind: "removeAll" }); }}
+              >
+                Remove all twins
+              </Button>
+            )}
           </div>
         </div>
         <p style={helpText}>
@@ -190,6 +222,7 @@ export default function TwinManager({ onChange, addRole }: TwinManagerProps) {
           const busy = busyId === t.id;
           const personality = personalityOf(t);
           const goal = goalOf(t);
+          const family = relativesOf(info?.family ?? [], twins, t.id);
           const activeMain = t.role === "main" && t.active;
           return (
             <li
@@ -215,10 +248,23 @@ export default function TwinManager({ onChange, addRole }: TwinManagerProps) {
                       {goal && <span>Goal: {goal}</span>}
                     </div>
                   )}
+                  {family.length > 0 && (
+                    <div style={{ fontSize: 13.5, color: C.muted, lineHeight: 1.45 }}>
+                      Family: {family.map((r) => `${r.name} (${r.role})`).join(", ")}
+                    </div>
+                  )}
                 </div>
                 <div className="av-twin-actions">
                   <Button size="sm" onClick={() => { setMessage(null); setDialog({ kind: "edit", twin: t }); }} disabled={busy}>
                     Edit look
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={busy || twins.length < 2}
+                    title={twins.length < 2 ? "Add another twin first" : `Who is ${t.name}'s mother, brother, partner…`}
+                    onClick={() => { setMessage(null); setDialog({ kind: "family", twin: t }); }}
+                  >
+                    Family
                   </Button>
                   {t.active ? (
                     <Button
@@ -305,6 +351,10 @@ export default function TwinManager({ onChange, addRole }: TwinManagerProps) {
         </Modal>
       )}
 
+      {dialog?.kind === "family" && (
+        <FamilyEditor twin={dialog.twin} twins={twins} links={info?.family ?? []} onChanged={reload} onClose={close} />
+      )}
+
       {dialog?.kind === "delete" && (
         <ConfirmDialog
           title={`Delete ${dialog.twin.name}?`}
@@ -323,6 +373,25 @@ export default function TwinManager({ onChange, addRole }: TwinManagerProps) {
               Want to keep them for later? Use <b>Deactivate</b> instead — it only hides them.
             </p>
           )}
+        </ConfirmDialog>
+      )}
+
+      {dialog?.kind === "removeAll" && (
+        <ConfirmDialog
+          title="Remove all twins?"
+          confirmLabel="Remove all forever"
+          busy={deleting}
+          error={dialogError}
+          onCancel={close}
+          onConfirm={() => void removeAll()}
+        >
+          <p style={{ margin: 0 }}>
+            This removes <b>{removeAllCount(twins)}</b>, with all their memories, friendships, talks and chat history.
+            This cannot be undone.
+          </p>
+          <p style={{ margin: "10px 0 0", color: C.muted, fontSize: 14 }}>
+            Your AI settings and key stay.
+          </p>
         </ConfirmDialog>
       )}
     </div>

@@ -3,6 +3,7 @@ import { getDb } from "../db/appDb.js";
 import { DrizzleTwinRepository } from "../db/twinRepository.js";
 import { DrizzleStructureRepository } from "../db/structureRepository.js";
 import { DrizzleMemoryRepository } from "../db/memoryRepository.js";
+import { currentClock } from "../sim/villageTime.js";
 
 /** Build the render-ready WorldState from the database (twins, structures, last narration). */
 export async function buildWorldState(): Promise<WorldState> {
@@ -18,5 +19,5 @@ export async function buildWorldState(): Promise<WorldState> {
     if (recent.length > 0) saysByTwinId[t.id] = recent[0].content;
   }
 
-  return toWorldState({ zones: DEFAULT_ZONES, twins, structures, saysByTwinId, now: readAt });
+  return { ...toWorldState({ zones: DEFAULT_ZONES, twins, structures, saysByTwinId, now: readAt }), clock: currentClock() };
 }

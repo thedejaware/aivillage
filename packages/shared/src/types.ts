@@ -171,4 +171,6 @@ export interface VillageInfo {
   twins: TwinSummary[];
   livingCount: number;
   maxTwins: number;
+  /** who is whose mother, brother, partner… (hidden twins too) */
+  family: import("./family.js").FamilyLink[];
 }

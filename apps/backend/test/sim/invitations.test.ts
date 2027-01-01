@@ -101,6 +101,19 @@ describe("InvitationBox", () => {
     box.stop();
   });
 
+  it("clear takes the card away at once, without an answer, and a new one can open right after", () => {
+    const emit = vi.fn();
+    const box = new InvitationBox(emit, () => new Date(clock));
+    const onTimeout = vi.fn();
+    box.open(card(), onTimeout);
+    box.clear();
+    expect(box.current()).toBeNull();
+    expect(emit).toHaveBeenLastCalledWith(null);
+    expect(box.canOpen()).toBe(true);
+    advance(INVITE_ANSWER_MS * 2);
+    expect(onTimeout).not.toHaveBeenCalled();
+  });
+
   it("no answer for 90 s → onTimeout once; decide cancels it", () => {
     const box = new InvitationBox(() => {}, () => new Date(clock));
     const onTimeout = vi.fn();

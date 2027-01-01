@@ -7,18 +7,9 @@
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { PerformedAction } from "@aivillage/shared";
+import type { PlacePhase } from "@aivillage/shared";
+import { currentStep, stepsFor, type TrackedOrder } from "../../lib/hud/orderSteps";
 import { C, FONT, card, caps } from "./theme";
-
-export interface TrackedOrder {
-  kind: "go" | "talk_to" | "stay" | "act";
-  label: string;
-  zone: string;
-  targetName: string | null;
-  action?: PerformedAction | null;
-}
-
-interface Step { icon: string; label: string }
 
 const CSS = `
 @keyframes hud-pulse {
@@ -31,40 +22,6 @@ const CSS = `
 @media (max-width: 559px) { .hud-step-time { display: none; } .hud-step-label { font-size: 10.5px !important; } }
 `;
 
-function stepsFor(order: TrackedOrder): Step[] {
-  if (order.kind === "stay") return [{ icon: "💬", label: "Asked" }, { icon: "📍", label: "Staying" }];
-  if (order.kind === "talk_to") {
-    return [
-      { icon: "💬", label: "Asked" },
-      { icon: "🚶", label: "Walking" },
-      { icon: "👀", label: `Found ${order.targetName ?? "them"}` },
-      { icon: "💬", label: "Talking" }
-    ];
-  }
-  if (order.kind === "act" && order.action) {
-    const a = order.action;
-    return [
-      { icon: "💬", label: "Asked" },
-      { icon: "🚶", label: "Walking" },
-      { icon: a.targetName ? "👀" : "📍", label: a.targetName ? `Found ${a.targetName}` : "Arrived" },
-      a.refused ? { icon: "🙅", label: `${a.targetName ?? "They"} said no` } : { icon: a.emoji, label: a.label }
-    ];
-  }
-  return [
-    { icon: "💬", label: "Asked" },
-    { icon: "🚶", label: "Walking" },
-    { icon: "📍", label: "Arrived" },
-    { icon: "✨", label: "Hanging out" }
-  ];
-}
-
-/** Index of the step in progress; everything before it is done. */
-function currentStep(kind: TrackedOrder["kind"], arrived: boolean, talking: boolean): number {
-  if (kind === "stay") return 1;
-  if (kind === "talk_to") return talking ? 3 : arrived ? 2 : 1;
-  return arrived ? 3 : 1;
-}
-
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export function OrderTracker({
@@ -72,6 +29,7 @@ export function OrderTracker({
   order,
   arrived,
   talking,
+  phase = null,
   issuedAt,
   style
 }: {
@@ -79,11 +37,13 @@ export function OrderTracker({
   order: TrackedOrder | null;
   arrived: boolean;
   talking: boolean;
+  /** what it does at the place: waiting, in the queue, riding */
+  phase?: PlacePhase | null;
   issuedAt: number | null;
   style?: CSSProperties;
 }) {
-  const steps = useMemo(() => (order ? stepsFor(order) : []), [order]);
-  const current = order ? currentStep(order.kind, arrived, talking) : 0;
+  const steps = useMemo(() => (order ? stepsFor(order, phase) : []), [order, phase]);
+  const current = order ? currentStep(order, arrived, talking, phase) : 0;
 
   // when each step was first reached (step 0 = issuedAt); reset per order
   const orderKey = order ? `${order.kind}:${order.zone}:${order.targetName ?? ""}:${issuedAt ?? ""}` : "";

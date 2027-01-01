@@ -26,8 +26,10 @@ import { listConversations } from "./conversations.js";
 import { DrizzleApprovalRepository } from "../db/approvalRepository.js";
 import { getDb } from "../db/appDb.js";
 import {
-  ensureLocalOwner, villageInfo, createTwin, updateTwin, activateTwin, deactivateTwin, deleteTwin, savePoses, VillageError
+  ensureLocalOwner, villageInfo, createTwin, updateTwin, activateTwin, deactivateTwin, deleteTwin, deleteAllTwins, removeFamily, savePoses, setFamily, VillageError
 } from "../village/village.js";
+import { loadClock, setVillageSpeed } from "../village/speed.js";
+import { ensureTables } from "../db/ensureTables.js";
 import { generateVillagers } from "../village/randomVillagers.js";
 import { VillageAi, toAiSettings } from "../village/aiRuntime.js";
 import { testConnection, listModels } from "../agent/providers/factory.js";
@@ -161,6 +163,51 @@ app.delete("/api/twins/:id", async (req, res) => {
     talks.cancel(req.params.id);
     stopTalk(req.params.id);
     res.json({ deleted: true });
+    await emitWorld();
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// "Remove all twins": an empty village for a new start. Its own path, so a delete without an id can never do this.
+app.post("/api/village/clear", async (_req, res) => {
+  try {
+    talks.cancelAll();
+    registry.stopAll();
+    const removed = await deleteAllTwins(getDb());
+    cardTalk.clear();
+    box.clear();
+    res.json({ removed });
+    await emitWorld();
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// Family: {twinId, relativeId, role, back} = what the twin is to the relative, and the relative to the twin.
+app.put("/api/family", async (req, res) => {
+  try {
+    const b = req.body ?? {};
+    await setFamily(getDb(), { twinId: String(b.twinId ?? ""), relativeId: String(b.relativeId ?? ""), role: b.role, back: b.back });
+    res.json({ saved: true });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+app.delete("/api/family/:twinId/:relativeId", async (req, res) => {
+  try {
+    await removeFamily(getDb(), req.params.twinId, req.params.relativeId);
+    res.json({ removed: true });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// How fast the village lives: {speed: 1 | 1.25 | 1.5}. Every open page follows.
+app.put("/api/speed", async (req, res) => {
+  try {
+    res.json(await setVillageSpeed(getDb(), req.body?.speed, new Date()));
     await emitWorld();
   } catch (e) {
     fail(res, e);
@@ -550,7 +597,9 @@ app.get("/api/conversations", async (req, res) => {
 
 const PORT = Number(process.env.PORT ?? 4000);
 
-ensureLocalOwner(getDb())
+ensureTables(getDb())
+  .then(() => loadClock(getDb()))
+  .then(() => ensureLocalOwner(getDb()))
   .then(async () => {
     const living = (await new DrizzleTwinRepository(getDb()).listAll()).length;
     console.log(`AiVillage: ${living} twins living in the village`);

@@ -57,6 +57,11 @@ export class TalkRegistry {
     if (c) c.stopped = true;
   }
 
+  /** Every live talk ends before its next AI call. */
+  stopAll(): void {
+    for (const c of this.talks.values()) c.stopped = true;
+  }
+
   /** The talk is over: forget it and release its twins. */
   close(id: string): void {
     const c = this.talks.get(id);

@@ -1,5 +1,5 @@
 import {
-  colorForId, isOrderActive, isWalking, MAX_STAMINA, labelFor, orderStatus, ZONE_DISPLAY,
+  colorForId, familyFeeling, isOrderActive, isWalking, MAX_STAMINA, labelFor, orderStatus, ZONE_DISPLAY,
   type TwinDetail
 } from "@aivillage/shared";
 import { energyPlanOf } from "@aivillage/shared";
@@ -9,6 +9,8 @@ import { getDb } from "../db/appDb.js";
 import { DrizzleTwinRepository } from "../db/twinRepository.js";
 import { DrizzleMemoryRepository } from "../db/memoryRepository.js";
 import { DrizzleRelationshipRepository } from "../db/relationshipRepository.js";
+import { DrizzleFamilyRepository } from "../db/familyRepository.js";
+import { familyRoleOf } from "@aivillage/shared";
 import { popularityScores } from "../sim/popularity.js";
 import { OWNER_FACT_KIND } from "../chat/twinChat.js";
 
@@ -31,12 +33,15 @@ export async function twinDetail(
   const allRels = await relRepo.listAll();
   const pop = popularityScores(allRels);
   const ranked = [...twins].sort((a, b) => (pop.get(b.id) ?? 0) - (pop.get(a.id) ?? 0));
-  const nameOf = new Map(twins.map((t) => [t.id, t.name] as const));
+  const links = await new DrizzleFamilyRepository(db).listAll();
+  const scores = new Map(allRels.filter((r) => r.fromTwinId === twin.id).map((r) => [r.toTwinId, r.score] as const));
 
-  const relationships = allRels
-    .filter((r) => r.fromTwinId === twin.id && r.score !== 0 && nameOf.has(r.toTwinId))
+  const relationships = twins
+    .filter((t) => t.id !== twin.id)
+    .map((t) => ({ id: t.id, name: t.name, score: scores.get(t.id) ?? 0, family: familyRoleOf(links, t.id, twin.id) }))
+    .filter((t) => t.family || t.score !== 0)
     .sort((a, b) => b.score - a.score)
-    .map((r) => ({ id: r.toTwinId, name: nameOf.get(r.toTwinId)!, label: labelFor(r.score), score: r.score }));
+    .map(({ id, name, score, family }) => ({ id, name, label: family ? familyFeeling(score) : labelFor(score), score, ...(family ? { family } : {}) }));
 
   const recent = (await new DrizzleMemoryRepository(db).recent(twin.id, 12))
     .filter((m) => m.kind !== OWNER_FACT_KIND)

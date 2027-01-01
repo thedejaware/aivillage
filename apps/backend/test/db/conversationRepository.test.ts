@@ -29,7 +29,7 @@ const talk = (text: string, createdAt?: string) => ({
 
 describe("DrizzleConversationRepository", () => {
   it("adds a conversation and returns it with an id and a time", async () => {
-    const saved = await repo.add({ ...talk("hi"), moment: "Kwame and Sena became friends" });
+    const saved = (await repo.add({ ...talk("hi"), moment: "Kwame and Sena became friends" }))!;
     expect(saved.id).toMatch(/[0-9a-f-]{36}/);
     expect(new Date(saved.createdAt).toString()).not.toBe("Invalid Date");
     expect(saved).toMatchObject({

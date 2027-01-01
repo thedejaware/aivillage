@@ -2,6 +2,7 @@ import { ACTIONS, PLACES, MAX_STAMINA, TIRED_BELOW, type Twin, type BeatResult, 
 import { activityDelta, staminaOf } from "../sim/activity.js";
 import { cookEnergyText } from "./nextStepPlanner.js";
 import { ownLifeLines } from "./identity.js";
+import { timeLine } from "../sim/villageTime.js";
 
 const ACTION_LIST = ACTIONS.map((a) => (a.target ? `${a.id} (with someone)` : a.id)).join(", ");
 const signed = (n: number) => `${n > 0 ? "+" : ""}${n}`;
@@ -24,6 +25,8 @@ export interface PlanContext {
   ownerFacts?: string[];
   /** a big move is due: push the twin toward "bigmove" this beat */
   nudgeBigMove?: boolean;
+  /** when this happens (default: now) */
+  now?: Date;
   /** legacy (v1 build loop) — ignored by the social prompt */
   activeProject?: { type: string; stepsDone: number; stepsTotal: number } | null;
 }
@@ -38,6 +41,7 @@ export function buildPrompt(twin: Twin, ctx: PlanContext): string {
     `You are ${twin.name}, living in AiVillage — a small village buzzing with friendships, rivalries and gossip.`,
     `Personality: ${twin.traits.join(", ") || "unremarkable"}. Your social goal: ${twin.goals.join(", ") || "find your place"}.`,
     `You are at "${twin.locationZone}". Villagers around: ${ctx.nearbyTwinNames.join(", ") || "no one"}.`,
+    timeLine(ctx.now),
     `Your energy: ${staminaOf(twin)}/100. Below ${TIRED_BELOW} you are tired: go home and sleep instead of anything tiring (cooking too).`,
     `How you feel about people:\n${rels}`,
     ...(ctx.ownerFacts && ctx.ownerFacts.length > 0
@@ -50,7 +54,7 @@ export function buildPrompt(twin: Twin, ctx: PlanContext): string {
     `- "scheme": advance your social goal quietly (target = null)`,
     `- "move": go to another zone (target = zone name). Places: ${PLACE_LIST}`,
     `- "act": do something real with your body — action = one of: ${ACTION_LIST}; or a short everyday action of your own (e.g. "play guitar") with an emoji. target = a villager's name for "(with someone)" actions, else null. Touching needs a friendly relationship.`,
-    `- "bigmove": a BIG dramatic step — kind must be one of "confront" (a rival), "confess" (declare someone your closest friend), "party" (throw one, target = guest of honour), "reconcile" (make peace). It is a big step, so use it when it truly matters.`,
+    `- "bigmove": a BIG dramatic step — kind must be one of "confront" (a rival), "confess" (tell someone how much they mean to you: a friend that they are your closest one, a relative as family), "party" (throw one, target = guest of honour), "reconcile" (make peace). It is a big step, so use it when it truly matters.`,
     ...(ctx.nudgeBigMove ? [`Something big is brewing: if a big move truly fits how you feel about someone, choose "bigmove" now.`] : []),
     `Stay in character, react to how you feel about people, do NOT repeat what you just did.`,
     `Respond ONLY with strict JSON: {"verb":"chat|bond|scheme|move|act|bigmove","target":<name-or-zone-or-null>,"kind":<confront|confess|party|reconcile|null>,"action":<action-or-null>,"emoji":<emoji-or-null>,"narrative":"<one vivid third-person sentence>"}`

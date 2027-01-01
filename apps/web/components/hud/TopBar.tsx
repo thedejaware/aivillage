@@ -5,7 +5,9 @@
  * the live village clock, and the owner's twin.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { villageClock } from "../../lib/village/clock";
+import type { Speed, VillageClock } from "@aivillage/shared";
+import { villageClock, villageMs } from "../../lib/village/clock";
+import { SpeedControl } from "./SpeedControl";
 import { moveActive, noResults, searchVillagers } from "../../lib/hud/search";
 import { C, FONT, Z, card, hex } from "./theme";
 
@@ -16,7 +18,9 @@ export function TopBar({
   items,
   onPick,
   me,
-  settingsHref
+  settingsHref,
+  time,
+  onSpeed
 }: {
   live: boolean;
   items: SearchItem[];
@@ -25,6 +29,9 @@ export function TopBar({
   me: { name: string; colorHex: number } | null;
   /** link to the Settings page (twins + AI model) */
   settingsHref?: string;
+  /** the village's time of day and speed; null until the server told it */
+  time: VillageClock | null;
+  onSpeed: (s: Speed) => void;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -35,10 +42,12 @@ export function TopBar({
   const [clock, setClock] = useState("--:--");
 
   useEffect(() => {
-    setClock(villageClock(Date.now()));
-    const h = setInterval(() => setClock(villageClock(Date.now())), 1000);
+    if (!time) return;
+    const show = () => setClock(villageClock(villageMs(time, Date.now())));
+    show();
+    const h = setInterval(show, 1000);
     return () => clearInterval(h);
-  }, []);
+  }, [time]);
 
   const matches = useMemo(() => searchVillagers(items, query), [items, query]);
   const nobody = noResults(query, matches.length);
@@ -140,7 +149,7 @@ export function TopBar({
         )}
       </div>
 
-      <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
+      <div className="hud-topbar-right" style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
         <span
           title={live ? "Connected — the village is live" : "Reconnecting…"}
           style={{
@@ -149,8 +158,9 @@ export function TopBar({
           }}
         >
           <span style={{ width: 8, height: 8, borderRadius: 8, background: live ? C.green : C.faint }} />
-          {live ? "Live" : "…"} <span style={{ color: C.text, fontVariantNumeric: "tabular-nums" }}>{clock}</span>
+          <span className="hud-topbar-live">{live ? "Live" : "…"}</span> <span style={{ color: C.text, fontVariantNumeric: "tabular-nums" }}>{clock}</span>
         </span>
+        {time && <SpeedControl speed={time.speed} onChange={onSpeed} />}
         {settingsHref && (
           <a
             href={settingsHref}
@@ -182,7 +192,7 @@ export function TopBar({
         )}
       </div>
       <style>{`
-        @media (max-width: 759px) { .hud-topbar-brand, .hud-topbar-me { display: none !important; } }
+        @media (max-width: 759px) { .hud-topbar-brand, .hud-topbar-me, .hud-topbar-live { display: none !important; } .hud-topbar-right { gap: 7px !important; } }
       `}</style>
     </header>
   );

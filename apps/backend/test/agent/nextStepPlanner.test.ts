@@ -53,7 +53,7 @@ describe("placeOptions (free room per place)", () => {
   });
 
   it("lists every place's activities with their energy effect", () => {
-    const opts = placeOptions([], "me", NOW);
+    const opts = placeOptions([], "me", new Date("2026-10-17T12:10:00Z")); // noon in the village: the sun is out
     expect(opts.map((p) => p.zone).sort()).toEqual(PLACES.map((p) => p.zone).sort());
     const pool = opts.find((p) => p.zone === "pool")!;
     expect(pool.actions).toEqual(expect.arrayContaining([

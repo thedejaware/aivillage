@@ -406,7 +406,7 @@ export default function AiSettingsForm({ onSaved, compact }: AiSettingsFormProps
           <h3 style={{ ...sectionTitle, fontSize: 16 }}>How chatty is the village?</h3>
           <p style={{ ...helpText, marginTop: 4 }}>
             How often a village moment happens (a talk, a persuasion, an invitation). Busier = more AI calls on YOUR account. Costs below are rough estimates for
-            the model you picked, while the village is open (it pauses when you close it).
+            the model you picked, while the village is open at normal speed (it pauses when you close it).
             {info?.pricingUrl && (
               <>
                 {" "}

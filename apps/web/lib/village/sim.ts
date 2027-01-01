@@ -21,7 +21,7 @@
  */
 import {
   orderStatus, DEFAULT_ZONES, LAYOUT_VERSION, dishLookFor, isDrinkLook, kitchenSteps,
-  type ActionItem, type BodyAnim, type DishLook, type KitchenStep, type PerformedAction, type TwinPose, type WorldState, type WorldTwinView
+  type ActionItem, type BodyAnim, type DishLook, type KitchenStep, type PerformedAction, type PlacePhase, type TwinPose, type WorldState, type WorldTwinView
 } from "@aivillage/shared";
 import {
   findRoute, tileToWorld, zoneCenter, SPOTS, ISLAND_HALF, NODES, EDGES, POOL, BIKE_ROUTE, COASTER_EXITS,
@@ -215,6 +215,10 @@ export interface SimTwin {
   bubble: string | null;
   /** owner-order status, e.g. "🚶 Heading to THE CAFÉ" */
   status: string | null;
+  /** waiting, in the queue, riding, rode: what `status` says now */
+  placePhase: PlacePhase | null;
+  /** it had its ride on this order */
+  rode: boolean;
   /** body animation + when it started (sim time, seconds) */
   anim: BodyAnim;
   animStart: number;
@@ -247,8 +251,32 @@ export interface SimOptions {
   random?: () => number;
   /** fired once when a twin reaches the place its owner sent it */
   onOrderArrive?: (twinId: string, status: string, issuedAt: string | null) => void;
+  /** fired when a twin starts to wait, queue or ride, and when that is over (null) */
+  onPhase?: (twinId: string, phase: PlacePhase | null) => void;
   /** wandering + canned chats (default on) */
   ambient?: boolean;
+}
+
+/** Longest single step of the sim (seconds): more could jump a twin past a corner. */
+const MAX_STEP = 0.1;
+
+/** Move the village on by `delta` real seconds at `speed`, in steps small enough for the bodies. */
+export function advance(sim: Pick<VillageSim, "step">, clock: { current: number }, delta: number, speed: number): void {
+  const total = delta * speed;
+  const n = Math.max(1, Math.ceil(total / MAX_STEP - 1e-9));
+  for (let i = 0; i < n; i++) {
+    clock.current += total / n;
+    sim.step(clock.current, total / n);
+  }
+}
+
+/** What a twin at a place is really doing: waiting for a spot, queueing, riding, or done with the ride. */
+function placePhaseOf(tw: SimTwin): PlacePhase | null {
+  const phase = tw.task?.phase;
+  if (!phase) return tw.rode ? "after" : null;
+  if (phase === "wait") return tw.route.length === 0 ? "wait" : null; // still walking up to it
+  if (phase === "queue") return "queue";
+  return phase === "ride" || phase === "bike" || phase === "park" ? "ride" : null;
 }
 
 function hash(s: string): number {
@@ -428,6 +456,7 @@ export class VillageSim {
   private readonly random: () => number;
   private readonly ambient: boolean;
   private readonly onOrderArrive?: (twinId: string, status: string, issuedAt: string | null) => void;
+  private readonly onPhase?: (twinId: string, phase: PlacePhase | null) => void;
   private readonly pairCooldown = new Map<string, number>();
   private nextTalkScan = 0;
   private coasterStart = 0;
@@ -436,6 +465,7 @@ export class VillageSim {
     this.random = opts.random ?? Math.random;
     this.ambient = opts.ambient ?? true;
     this.onOrderArrive = opts.onOrderArrive;
+    this.onPhase = opts.onPhase;
   }
 
   /** Bikes out of the rack right now (the renderer hides that many). */
@@ -573,7 +603,17 @@ export class VillageSim {
       else if (tw.mode === "talk" && tw.talk) this.stepTalk(tw, now);
       else if (tw.mode === "perform" && tw.perform) this.stepPerform(tw, now);
       else this.stepIdle(tw, now);
+      this.showPhase(tw);
     }
+  }
+
+  /** The label follows what the twin really does: waiting and riding never look the same. */
+  private showPhase(tw: SimTwin): void {
+    const phase = tw.order ? placePhaseOf(tw) : null;
+    if (phase === tw.placePhase) return;
+    tw.placePhase = phase;
+    if (tw.order) tw.status = orderStatus(tw.order, tw.orderArrived, phase);
+    this.onPhase?.(tw.id, phase);
   }
 
   // ---------------- owner orders ----------------
@@ -585,6 +625,7 @@ export class VillageSim {
     this.stopPerform(tw, now);
     tw.applyAt = 0;
     tw.orderArrived = false;
+    tw.rode = false;
     const order = tw.order;
     if (!order) {
       tw.status = null;
@@ -718,7 +759,7 @@ export class VillageSim {
       if (target) tw.yaw = Math.atan2(target.x - tw.x, target.z - tw.z);
     }
     if (tw.order.kind === "act" && !tw.task) this.perform(tw, now);
-    tw.status = orderStatus(tw.order, true);
+    tw.status = orderStatus(tw.order, true, placePhaseOf(tw));
     this.onOrderArrive?.(tw.id, tw.status, tw.order.issuedAt ?? null);
   }
 
@@ -1069,6 +1110,7 @@ export class VillageSim {
         tw.z = task.pz;
         tw.yaw = task.spot!.yaw;
         this.finishTask(tw, now, true);
+        tw.rode = true;
         return;
       }
       task.idx += 1;
@@ -1144,6 +1186,7 @@ export class VillageSim {
     tw.z = exit.z;
     tw.yaw = 0;
     this.finishTask(tw, now, false);
+    tw.rode = true;
     tw.bubble = "🤩";
     tw.heldUntil = now + 2;
   }
@@ -1353,7 +1396,7 @@ export class VillageSim {
     const at = v.pose && v.pose.layout === LAYOUT_VERSION ? v.pose : { x: p.x, z: p.z, yaw: 0 };
     return {
       id: v.id, name: v.name, colorHex: v.colorHex,
-      x: at.x, z: at.z, yaw: at.yaw, pitch: 0, hidden: false, bubble: null, status: null,
+      x: at.x, z: at.z, yaw: at.yaw, pitch: 0, hidden: false, bubble: null, status: null, placePhase: null, rode: false,
       anim: "idle", animStart: now, perform: null,
       mode: "idle", route: [], onArrive: null, activity: null, task: null, talk: null,
       order: null, orderKey: "", orderArrived: false, heldUntil: 0,

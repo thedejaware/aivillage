@@ -4,10 +4,10 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { io, type Socket } from "socket.io-client";
-import { ZONE_DISPLAY, orderStatus, TIRED_BELOW, MAX_STAMINA } from "@aivillage/shared";
+import { ZONE_DISPLAY, REAL_TIME, orderStatus, TIRED_BELOW, MAX_STAMINA } from "@aivillage/shared";
 import type {
   WorldState, WorldTwinView, Twin, Memory, Approval, TwinDetail, VillageInfo,
-  InvitationView, TalkLinesEvent, TalkStateEvent
+  InvitationView, PlacePhase, Speed, VillageClock, TalkLinesEvent, TalkStateEvent
 } from "@aivillage/shared";
 import { zoneOfTile } from "../lib/village/layout";
 import { shouldPause } from "../lib/village/presence";
@@ -51,7 +51,7 @@ function approvalText(a: Approval): React.ReactNode {
     case "confront":
       return <>Your twin wants to publicly <b style={{ color: C.red }}>confront</b> {t}. Let it happen?</>;
     case "confess":
-      return <>Your twin wants to tell {t} they are its <b style={{ color: C.green }}>best friend</b>. Allow it?</>;
+      return <>Your twin wants to tell {t} <b style={{ color: C.green }}>how much they mean to it</b>. Allow it?</>;
     case "party":
       return <>Your twin wants to throw a <b style={{ color: C.amber }}>party</b> in {t}&apos;s honour. Fund the fun?</>;
     case "reconcile":
@@ -65,6 +65,10 @@ export default function Page() {
   const router = useRouter();
   const [state, setState] = useState<WorldState | null>(null);
   const [live, setLive] = useState(false);
+  /** the village's time of day and speed (the server's; every open page shows the same) */
+  const [clock, setClock] = useState<VillageClock | null>(null);
+  /** twins waiting for a spot, queueing or riding, as seen on this page's map */
+  const [phases, setPhases] = useState<Record<string, PlacePhase | null>>({});
   const [paused, setPaused] = useState(false);
   const socketRef = useRef<Socket | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
@@ -290,7 +294,13 @@ export default function Page() {
       if (e.ended) setTalksVersion((v) => v + 1); // the finished talk is now in the Talks tab
     });
     socket.on("world", (w: WorldState) => {
+      if (w.twins.length === 0) {
+        router.replace("/setup"); // everyone was removed: this tab starts over too, like a reload does
+        return;
+      }
       absorbOrders(w);
+      const c = w.clock;
+      if (c) setClock((cur) => (cur && cur.speed === c.speed && cur.realAt === c.realAt ? cur : c));
       setState(withLiveOrders(w));
     });
     socket.on("day", ({ frames }: { frames: WorldState[] }) => {
@@ -402,7 +412,7 @@ export default function Page() {
       const firstTime = mine && key !== arrivedKeyRef.current && !myOrderRef.current?.arrivedAt;
       if (firstTime) {
         arrivedKeyRef.current = key;
-        setChatEvent({ id: `arrive-${Date.now()}`, text: `✅ ${status}` });
+        setChatEvent({ id: `arrive-${Date.now()}`, text: /^[✅⏳]/u.test(status) ? status : `✅ ${status}` });
         setArrivedKey(key);
       }
       // every twin: energy starts changing now (the server ignores repeats);
@@ -424,6 +434,17 @@ export default function Page() {
     setSelectedId(id);
     if (id && focus) setFocusRequest((f) => ({ id, n: (f?.n ?? 0) + 1 }));
   }, []);
+
+  const onPhase = useCallback((id: string, phase: PlacePhase | null) => setPhases((p) => ({ ...p, [id]: phase })), []);
+
+  const changeSpeed = async (speed: Speed) => {
+    try {
+      const r = await fetch(`${API}/api/speed`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ speed }) });
+      if (r.ok) setClock((await r.json()) as VillageClock);
+    } catch {
+      /* the speed stays as it is */
+    }
+  };
 
   const showPlace = useCallback((zone: string) => setFocusRequest((f) => ({ zone, n: (f?.n ?? 0) + 1 })), []);
 
@@ -453,17 +474,20 @@ export default function Page() {
             zone: zoneOfTile(t.col, t.row),
             zoneLabel: ZONE_DISPLAY[zoneOfTile(t.col, t.row)] ?? "",
             tired: (t.stamina ?? MAX_STAMINA) < TIRED_BELOW,
-            status: speaking ? "💬 Talking" : t.order ? orderStatus(t.order, arrived) : "Roaming",
+            status: speaking ? "💬 Talking" : t.order ? orderStatus(t.order, arrived, phases[t.id] ?? null) : "Roaming",
             tone: speaking ? ("blue" as const) : t.order ? ("amber" as const) : ("grey" as const),
             isMine,
             popularity: popularity.get(t.id)
           };
         })
         .sort((a, b) => Number(b.isMine) - Number(a.isMine) || (b.popularity ?? 0) - (a.popularity ?? 0)),
-    [state, myTwinId, arrivedKey, speakingId, popularity]
+    [state, myTwinId, arrivedKey, speakingId, popularity, phases]
   );
 
   const inspectorOpen = selectedId !== null;
+  const myPhase = (myTwinId && phases[myTwinId]) || null;
+  // the server can't see who waits and who rides; this page can
+  const shownPhase = (shown && phases[shown.id]) || null;
 
   return (
     <main>
@@ -475,6 +499,8 @@ export default function Page() {
           selectedId={selectedId}
           onSelect={(id) => select(id)}
           onOrderArrive={onOrderArrive}
+          onPhase={onPhase}
+          clock={clock ?? REAL_TIME}
           focusRequest={focusRequest}
           controlsRight={inspectorOpen ? 16 + INSPECTOR_WIDTH + 12 : 16}
           paused={paused}
@@ -491,6 +517,8 @@ export default function Page() {
         onPick={(id) => select(id, true)}
         me={myView ? { name: myView.name, colorHex: myView.colorHex } : null}
         settingsHref="/settings"
+        time={clock}
+        onSpeed={(s) => void changeSpeed(s)}
       />
 
       {!aiConfigured && (
@@ -528,8 +556,10 @@ export default function Page() {
           detail={
             // the server can't know when my twin arrived — the live world does
             detail && detail.id === myTwinId
-              ? { ...detail, orderStatus: myOrder ? orderStatus(myOrder, progress.arrived) : null, onTheWay: detail.onTheWay && !progress.arrived }
-              : detail
+              ? { ...detail, orderStatus: myOrder ? orderStatus(myOrder, progress.arrived, myPhase) : null, onTheWay: detail.onTheWay && !progress.arrived && !myPhase }
+              : detail && shown?.order && shownPhase && shown.id === detail.id
+                ? { ...detail, orderStatus: orderStatus(shown.order, true, shownPhase), onTheWay: false }
+                : detail
           }
           loading={detailLoading && !detail}
           isMine={detail?.isMine ?? selectedId === myTwinId}
@@ -547,6 +577,7 @@ export default function Page() {
           userId={userId}
           twinName={panel?.twin?.name ?? null}
           order={myOrder}
+          status={myOrder && myPhase ? orderStatus(myOrder, progress.arrived, myPhase) : null}
           event={chatEvent}
           whisperTo={myTalk ? (myView?.name ?? panel?.twin?.name ?? "your twin") : null}
         />
@@ -567,6 +598,7 @@ export default function Page() {
               order={myOrder}
               arrived={progress.arrived}
               talking={progress.talking}
+              phase={myPhase}
               issuedAt={progress.issuedAt}
             />
           </div>

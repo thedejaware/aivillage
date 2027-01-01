@@ -1,4 +1,4 @@
-import { pgTable, text, integer, boolean, timestamp, jsonb, uuid, index } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, boolean, timestamp, jsonb, uuid, index, primaryKey, doublePrecision } from "drizzle-orm/pg-core";
 import type { Skills, OwnerOrder, Appearance, TwinPose, ConversationView } from "@aivillage/shared";
 
 export const users = pgTable("users", {
@@ -79,6 +79,27 @@ export const relationships = pgTable("relationships", {
   toTwinId: uuid("to_twin_id").notNull().references(() => twins.id),
   score: integer("score").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+});
+
+/** Who is whose mother, brother, partner…: one row per pair (see ensureTables.ts). */
+export const familyLinks = pgTable(
+  "family_links",
+  {
+    aId: uuid("a_id").notNull().references(() => twins.id, { onDelete: "cascade" }),
+    bId: uuid("b_id").notNull().references(() => twins.id, { onDelete: "cascade" }),
+    /** what A is to B, and B to A */
+    aRole: text("a_role").notNull(),
+    bRole: text("b_role").notNull()
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.aId, t.bId] }) })
+);
+
+/** The village clock and its speed: one row (id = "local"); none = normal speed from the start. */
+export const villageClock = pgTable("village_clock", {
+  id: text("id").primaryKey(),
+  speed: doublePrecision("speed").notNull(),
+  realAt: doublePrecision("real_at").notNull(),
+  villageAt: doublePrecision("village_at").notNull()
 });
 
 export const chatMessages = pgTable("chat_messages", {

@@ -17,6 +17,7 @@ import { talkOf, type PendingTalk } from "./orderedTalk.js";
 import { isTiring, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
 import { plainStory, storyOr } from "./story.js";
 import { claimTwins, isClaimed, releaseTwins } from "./twinLocks.js";
+import { loadFamily } from "../db/familyRepository.js";
 import { clearQueuedSteps, queuedSteps, queuedTwinIds, setQueuedSteps } from "./stepQueue.js";
 
 /**
@@ -146,7 +147,9 @@ function chooseStep(
       const p = all.find((t) => t.id !== twin.id && sameName(t.name, partner!));
       if (!p || isOrderActive(p.order, now) || place.free < 2) partner = null;
     }
-    return { step: { ...step, partner }, rest: queue };
+    // planned in daylight, dark now: no sunbathing, the place's own activity instead
+    const gone = step.action === "sunbathe" && !place.actions.some((a) => a.id === step.action);
+    return { step: { ...step, partner, ...(gone ? { action: place.actions[0].id, narrative: "" } : {}) }, rest: queue };
   }
   return { step: ruleNextStep(twin, ctx, random), rest: [] };
 }
@@ -232,11 +235,12 @@ export function startNextStepLoop(opts: NextStepLoopOptions): NextStepLoop {
       const relRepo = new DrizzleRelationshipRepository(db);
       const memRepo = new DrizzleMemoryRepository(db);
       const rels = await relRepo.listAll();
+      const family = await loadFamily(db, all);
       const plans = await Promise.all(
         jobs.map(async (j): Promise<NextStep[] | null> => {
           if (j.kind !== "plan" || !llm) return null;
           const facts = (await memRepo.recent(j.twin.id, 10)).filter((m) => m.kind === OWNER_FACT_KIND).map((m) => m.content);
-          return planNextSteps(j.twin, nextStepContext(j.twin, all, t, rels, facts), llm, { random });
+          return planNextSteps(j.twin, nextStepContext(j.twin, all, t, rels, facts, family), llm, { random });
         })
       );
 

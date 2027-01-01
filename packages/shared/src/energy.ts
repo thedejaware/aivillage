@@ -29,6 +29,8 @@ export interface EnergyOrder {
   zone?: string;
   /** steps with their own rate, run back to back from arrival (the kitchen: cook, carry, eat); wins over energyTo */
   energyPhases?: EnergyPhase[] | null;
+  /** village speed: at 2 energy moves twice as fast (absent = 1) */
+  pace?: number;
 }
 
 /** One step of an activity: `ms` long, one point every `everyMs`, up (1), down (−1) or neither (0). */
@@ -72,10 +74,12 @@ function runPhases(base: number, phases: EnergyPhase[], elapsed: number): { valu
   return { value, used, left: [] };
 }
 
+const paceOf = (o: EnergyOrder | null | undefined): number => o?.pace ?? 1;
+
 /** When energy starts moving (arrival, or a walk guess once the activity is over); Infinity while walking. */
 function startOf(order: EnergyOrder, t: number): number {
   if (order.arrivedAt) return Date.parse(order.arrivedAt);
-  return t >= Date.parse(order.holdUntil) ? Date.parse(order.issuedAt) + WALK_GUESS_MS : Infinity;
+  return t >= Date.parse(order.holdUntil) ? Date.parse(order.issuedAt) + WALK_GUESS_MS / paceOf(order) : Infinity;
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(MAX_STAMINA, n));
@@ -89,7 +93,7 @@ export function liveStamina(stamina: number, order: EnergyOrder | null | undefin
   const base = clamp(stamina);
   if (!order) return base;
   const t = typeof now === "number" ? now : now.getTime();
-  const elapsed = Math.min(t, Date.parse(order.holdUntil)) - startOf(order, t);
+  const elapsed = (Math.min(t, Date.parse(order.holdUntil)) - startOf(order, t)) * paceOf(order);
   if (hasPhases(order)) return elapsed > 0 ? runPhases(base, order.energyPhases, elapsed).value : base;
   if (order.energyTo === null || order.energyTo === undefined) return base;
   if (!(elapsed > 0)) return base;
@@ -110,7 +114,7 @@ export function isCharging(stamina: number, order: EnergyOrder | null | undefine
   const t = typeof now === "number" ? now : now.getTime();
   if (t >= Date.parse(order.holdUntil) || t < Date.parse(order.arrivedAt)) return false;
   if (hasPhases(order)) {
-    const { value, left } = runPhases(clamp(stamina), order.energyPhases, t - Date.parse(order.arrivedAt));
+    const { value, left } = runPhases(clamp(stamina), order.energyPhases, (t - Date.parse(order.arrivedAt)) * paceOf(order));
     return left.length > 0 && left[0].dir === 1 && value < MAX_STAMINA;
   }
   if (order.energyTo === null || order.energyTo === undefined) return false;
@@ -132,13 +136,13 @@ export function settleEnergy<O extends EnergyOrder>(
     const start = startOf(order, t);
     const elapsed = Math.min(t, Date.parse(order.holdUntil)) - start;
     if (!(elapsed > 0)) return { stamina: base, order };
-    const run = runPhases(base, order.energyPhases, elapsed);
-    return { stamina: run.value, order: { ...order, energyPhases: run.left, arrivedAt: new Date(start + run.used).toISOString() } };
+    const run = runPhases(base, order.energyPhases, elapsed * paceOf(order));
+    return { stamina: run.value, order: { ...order, energyPhases: run.left, arrivedAt: new Date(start + run.used / paceOf(order)).toISOString() } };
   }
   const live = liveStamina(base, order, now);
   if (!order || live === base) return { stamina: base, order: order ?? null };
-  const start = order.arrivedAt ? Date.parse(order.arrivedAt) : Date.parse(order.issuedAt) + WALK_GUESS_MS;
-  const spent = Math.abs(live - base) * stepMs(live > base, order.zone);
+  const start = order.arrivedAt ? Date.parse(order.arrivedAt) : Date.parse(order.issuedAt) + WALK_GUESS_MS / paceOf(order);
+  const spent = (Math.abs(live - base) * stepMs(live > base, order.zone)) / paceOf(order);
   return { stamina: live, order: { ...order, arrivedAt: new Date(start + spent).toISOString() } };
 }
 
@@ -155,6 +159,7 @@ export function energyPlanOf(stamina: number, order: EnergyOrder | null | undefi
   if (Date.parse(order.holdUntil) <= t) return null;
   return {
     base: clamp(stamina), issuedAt: order.issuedAt, holdUntil: order.holdUntil, energyTo: order.energyTo ?? null,
-    arrivedAt: order.arrivedAt ?? null, zone: order.zone, ...(hasPhases(order) ? { energyPhases: order.energyPhases } : {})
+    arrivedAt: order.arrivedAt ?? null, zone: order.zone, ...(hasPhases(order) ? { energyPhases: order.energyPhases } : {}),
+    ...(order.pace ? { pace: order.pace } : {})
   };
 }

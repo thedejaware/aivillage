@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   INVITE_ANSWER_MS, PERSUASION_MAX_CALLS, PERSUASION_MAX_MS, TIRED_BELOW,
-  captionMs, findAction, isMainTwin, isOrderActive, isTired, labelFor, outcomeLine, placeOf,
+  captionMs, findAction, isMainTwin, isOrderActive, isTired, outcomeLine, placeOf,
   type LlmClient, type PersuasionOutcome, type TalkLinesEvent, type TalkStateEvent, type Twin, type TwinCommand
 } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
@@ -11,11 +11,14 @@ import { DrizzleRelationshipRepository } from "../db/relationshipRepository.js";
 import { DrizzleConversationRepository, twinRefs } from "../db/conversationRepository.js";
 import { placeOptions, type NextStep, type PlaceOption } from "../agent/nextStepPlanner.js";
 import { ownLifeLines } from "../agent/identity.js";
+import { otherFamilyLines, relationLines, type Family } from "../agent/family.js";
+import { loadFamily } from "../db/familyRepository.js";
 import { OWNER_FACT_KIND } from "../chat/twinChat.js";
 import { applyCommand, normalizeZone } from "../chat/commands.js";
 import { orderOver, staminaOf } from "./activity.js";
 import { goTogether, parsePlan, planPlaceLines } from "./together.js";
 import { bothAtLine, placeNow } from "./whereabouts.js";
+import { timeLine } from "./villageTime.js";
 import type { TalkControl, TalkRegistry } from "./talkRegistry.js";
 
 /**
@@ -67,6 +70,10 @@ export interface PersuasionPromptInput {
   ownLifeB: string[];
   /** places with room for everyone (for the plan) */
   places?: PlaceOption[];
+  /** who is family in the village */
+  family?: Family;
+  /** when these lines are said (default: now) */
+  now?: Date;
 }
 
 const OUTCOMES: PersuasionOutcome[] = ["yes", "no", "condition", "later"];
@@ -87,7 +94,9 @@ export function buildPersuasionPrompt(s: PersuasionPromptInput): string {
     who(s.b),
     ...s.group.map(who),
     ``,
-    `Feelings: ${A} sees ${B} as a ${labelFor(s.scoreAtoB)} (score ${s.scoreAtoB}). ${B} sees ${A} as a ${labelFor(s.scoreBtoA)} (score ${s.scoreBtoA}).`,
+    ...relationLines("Feelings", s.a, s.b, s.scoreAtoB, s.scoreBtoA, s.family),
+    ...otherFamilyLines([s.a, s.b, ...s.group], s.family, [s.a, s.b]),
+    timeLine(s.now),
     `${B}'s energy: ${s.staminaB}/100${isTired(s.staminaB) ? " (tired)" : ""}. ${B} is doing now: ${s.doingB ?? "nothing special"}.`,
     ...(s.zone ? [bothAtLine(A, B, s.zone)] : []),
     `Coming along with ${A}: ${s.group.length > 0 ? s.group.map((g) => g.name).join(", ") : "nobody else"}.`,
@@ -272,7 +281,8 @@ export async function runPersuasion(
       doingB: isOrderActive(target.order, t0) ? target.order!.label : null,
       ownLifeA: isMainTwin(persuader) ? await facts(persuader) : [],
       ownLifeB: isMainTwin(target) ? await facts(target) : [],
-      places
+      places,
+      family: await loadFamily(db, all)
     };
     // whispers come from the player, so they belong to the player's twin
     const whisperer = isMainTwin(target) && !isMainTwin(persuader) ? target : persuader;
@@ -296,7 +306,7 @@ export async function runPersuasion(
       const whispers = c.whispers.splice(0).map((text) => ({ name: whisperer.name, text }));
 
       const raw = await deps.llm.generate(buildPersuasionPrompt({
-        ...fixed, goal: totals.goal, transcript: [...totals.lines], whispers, answerWords, forced, final, awaitingAnswer
+        ...fixed, goal: totals.goal, transcript: [...totals.lines], whispers, answerWords, forced, final, awaitingAnswer, now: now()
       }));
       calls++;
       // a new order came while the AI was writing: it wins, this part is dropped

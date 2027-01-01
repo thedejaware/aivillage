@@ -11,6 +11,7 @@ import { converse } from "./conversation.js";
 import { orderOver } from "./activity.js";
 import { placeOptions } from "../agent/nextStepPlanner.js";
 import { claimTwins, releaseTwins } from "./twinLocks.js";
+import { loadFamily } from "../db/familyRepository.js";
 import { leaveTogether, type AgreedPlan, type LeaveDeps } from "./together.js";
 
 /**
@@ -66,6 +67,8 @@ export async function talkOnArrival(actorId: string, targetId: string, llm: LlmC
         scoreBtoA: (await relRepo.get(target.id, actor.id))?.score ?? 0,
         zone,
         places: placesForBoth(all, actor, target, readAt),
+        family: await loadFamily(db, all),
+        now: readAt,
         // "tell Ravi dinner is ready": the message is the point of the visit
         message: actor.order?.kind === "talk_to" ? actor.order.message ?? null : null
       },
@@ -197,6 +200,10 @@ export class TalkScheduler {
     const p = this.pending.get(actorId);
     if (p) clearTimeout(p.timer);
     this.pending.delete(actorId);
+  }
+
+  cancelAll(): void {
+    for (const id of [...this.pending.keys()]) this.cancel(id);
   }
 
   private fire(actorId: string): boolean {

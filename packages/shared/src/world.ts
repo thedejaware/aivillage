@@ -3,6 +3,8 @@ import { MAX_STAMINA } from "./places.js";
 import { liveStamina, type EnergyPlan } from "./energy.js";
 import { validateAppearance, type Appearance } from "./appearance.js";
 import { isOrderActive, type OwnerOrder } from "./orders.js";
+import type { VillageClock } from "./clock.js";
+import type { FamilyRole } from "./family.js";
 
 // --- Render-oriented world state (what the PixiJS renderer consumes) ---
 export interface WorldZone {
@@ -41,6 +43,8 @@ export interface WorldStructureView {
 export interface WorldState {
   /** when the snapshot's data was read (ISO) — lets clients drop stale snapshots */
   asOf?: string;
+  /** the village's clock and speed (left out of played-back frames) */
+  clock?: VillageClock;
   zones: WorldZone[];
   twins: WorldTwinView[];
   structures: WorldStructureView[];
@@ -226,8 +230,23 @@ export const ZONE_EMOJI: Record<string, string> = {
   kitchen: "🍳", library: "📚"
 };
 
+/**
+ * What only the page sees while a twin is at a place: waiting for a free spot, standing in the
+ * rollercoaster's queue, on the ride (cart or bike), or just off it.
+ */
+export type PlacePhase = "wait" | "queue" | "ride" | "after";
+
 /** One-line status for a twin following an owner order (3D label + chat panel). */
-export function orderStatus(order: NonNullable<WorldTwinView["order"]>, arrived: boolean): string {
+export function orderStatus(order: NonNullable<WorldTwinView["order"]>, arrived: boolean, phase: PlacePhase | null = null): string {
+  const ride = order.kind === "act" && order.action && /^ride /.test(order.action.label) ? order.action : null;
+  const ridden = ride && `${ride.label.slice(5)}${ride.targetName ? ` with ${ride.targetName}` : ""}`;
+  // the rollercoaster's own queue is full: still a queue
+  if (phase === "wait" && order.action?.id !== "ride_coaster") return `⏳ Waiting for a free spot at ${ZONE_DISPLAY[order.zone] ?? order.zone}`;
+  if (phase === "queue" || phase === "wait") return `⏳ In the queue for ${ridden ?? order.label}`;
+  if (ride && phase === "ride") return `${ride.emoji} Riding ${ridden}`;
+  if (ride && phase === "after") return `✅ Rode ${ridden}`;
+  // there, but not seen riding: say only where it is
+  if (ride && arrived) return `${ride.emoji} At ${ZONE_DISPLAY[order.zone] ?? order.zone}`;
   if (order.kind === "stay") return `📍 ${order.label}`;
   if (!arrived) return `🚶 ${order.label}`;
   if (order.kind === "talk_to") return order.goal ? `🗣️ Convincing ${order.targetName}` : `💬 Talking with ${order.targetName}`;
@@ -266,7 +285,8 @@ export interface TwinDetail {
   orderStatus: string | null;
   /** still walking to `zone` */
   onTheWay: boolean;
-  relationships: { id: string; name: string; label: string; score: number }[];
+  /** `family` = what they are to this twin ("mother"); the label is then a feeling, never "friend" */
+  relationships: { id: string; name: string; label: string; score: number; family?: FamilyRole }[];
   recent: { id: string; kind: string; content: string; createdAt: string }[];
 }
 

@@ -34,6 +34,7 @@ export default function TwinChat({
   userId,
   twinName,
   order,
+  status = null,
   event,
   whisperTo = null
 }: {
@@ -41,6 +42,8 @@ export default function TwinChat({
   twinName: string | null;
   /** the twin's current owner order (from the live world) */
   order: Order;
+  /** what it does there right now (waiting, in the queue, riding), instead of the order's own words */
+  status?: string | null;
   /** a world event about this twin to log in the chat (e.g. it arrived) */
   event: { id: string; text: string } | null;
   /** my twin is in a live persuasion: the box whispers to it (its name), else null */
@@ -150,7 +153,7 @@ export default function TwinChat({
             display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8
           }}
         >
-          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>📌 {order.label}</span>
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{status ?? `📌 ${order.label}`}</span>
           <button
             type="button"
             onClick={() => void release()}

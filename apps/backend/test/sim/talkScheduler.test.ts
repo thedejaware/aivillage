@@ -56,3 +56,18 @@ describe("TalkScheduler", () => {
     expect(run).toHaveBeenCalledWith("me", p);
   });
 });
+
+describe("TalkScheduler.cancelAll", () => {
+  it("no waiting talk starts any more", () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const s = new TalkScheduler(run, 20_000);
+    s.schedule("a", talk("ravi"));
+    s.schedule("b", talk("ravi"));
+    s.cancelAll();
+    vi.advanceTimersByTime(60_000);
+    expect(s.arrived("a")).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+});

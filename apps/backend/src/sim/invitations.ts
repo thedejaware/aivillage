@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   INVITE_ANSWER_MS, INVITE_DECIDED_SHOW_MS, INVITE_GAP_MS, MAX_STAMINA, actHoldMs, findAction, invitationText, isCharging,
-  isMainTwin, isOrderActive, isTired, labelFor, placeOf, resolveAction, restPlaceFor,
+  isMainTwin, isOrderActive, isTired, placeOf, resolveAction, restPlaceFor,
   type InvitationView, type LlmClient, type OwnerOrder, type PerformedAction, type PlaceId, type Relationship, type Twin
 } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
@@ -12,6 +12,9 @@ import { DrizzleConversationRepository, twinRefs } from "../db/conversationRepos
 import { placeOptions, type NextStep } from "../agent/nextStepPlanner.js";
 import { REST_ACTION, canJoinMoment, isTiring, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
 import { plainStory } from "./story.js";
+import { timeLine } from "./villageTime.js";
+import { NO_FAMILY, feelingLabel, otherFamilyLines, type Family } from "../agent/family.js";
+import { loadFamily } from "../db/familyRepository.js";
 import { queuedSteps, setQueuedSteps } from "./stepQueue.js";
 
 /**
@@ -90,6 +93,15 @@ export class InvitationBox {
     if (!this.card || this.card.id !== id || !this.card.decided) return;
     this.card = { ...this.card, decided: { ...this.card.decided, text } };
     this.emit(this.card);
+  }
+
+  /** Take the card away with no answer, as if none had ever been shown (everyone left the village). */
+  clear(): void {
+    this.stop();
+    this.lastOpenAt = null;
+    if (!this.card) return;
+    this.card = null;
+    this.emit(null);
   }
 
   /** Cancel the timers (shutdown, or a new card replacing the old one). */
@@ -186,8 +198,9 @@ function ruleAnswer(avgFeeling: number, tooTired: boolean): { accept: boolean; l
   return { accept: false, line: "Not this time, thanks." };
 }
 
-function buildDecisionPrompt(
-  main: Twin, inv: InvitationView, feelings: { name: string; score: number }[], stamina: number, doing: string
+export function buildDecisionPrompt(
+  main: Twin, inv: InvitationView, feelings: { id: string; name: string; score: number }[], stamina: number, doing: string,
+  family: Family = NO_FAMILY, now: Date = new Date()
 ): string {
   const place = placeOf(inv.zone)?.label ?? "somewhere";
   const action = findAction(inv.action ?? "")?.label ?? null;
@@ -195,9 +208,11 @@ function buildDecisionPrompt(
   return [
     `You are ${main.name}, living in AiVillage — a small village along one main street.`,
     `Personality: ${main.traits.join(", ") || "unremarkable"}. Your goal: ${main.goals.join(", ") || "find your place"}.`,
+    timeLine(now),
     `Right now you are: ${doing}.`,
     `Your energy: ${stamina}/100.${tired ? " You are TIRED: something tiring would have to wait until you have slept." : ""}`,
-    `How you feel about them:\n${feelings.map((f) => `- ${f.name}: ${labelFor(f.score)} (${f.score})`).join("\n")}`,
+    `How you feel about them:\n${feelings.map((f) => `- ${f.name}: ${feelingLabel(family, main.id, f.id, f.score)} (${f.score})`).join("\n")}`,
+    ...otherFamilyLines([main], family),
     `${listNames(inv.fromNames)} invite you: they are going to ${place}${action ? ` to ${action}` : ""}, and ask you to join them now.`,
     `Decide in character whether you go with them — your feelings, your energy, what you are doing.`,
     `Say one short, natural line to them, in the first person, as yourself.`,
@@ -226,7 +241,7 @@ export async function decideByItself(
 
   const relRepo = new DrizzleRelationshipRepository(db);
   const feelings = await Promise.all(
-    inv.fromTwinIds.map(async (id, i) => ({ name: inv.fromNames[i] ?? "someone", score: (await relRepo.get(main.id, id))?.score ?? 0 }))
+    inv.fromTwinIds.map(async (id, i) => ({ id, name: inv.fromNames[i] ?? "someone", score: (await relRepo.get(main.id, id))?.score ?? 0 }))
   );
   const avg = feelings.length > 0 ? feelings.reduce((s, f) => s + f.score, 0) / feelings.length : 0;
   const stamina = staminaOf(main, now);
@@ -235,7 +250,7 @@ export async function decideByItself(
 
   const doing = isOrderActive(main.order, now) ? main.order!.label : "free, nothing in particular";
   try {
-    return parseDecision(await llm.generate(buildDecisionPrompt(main, inv, feelings, stamina, doing)));
+    return parseDecision(await llm.generate(buildDecisionPrompt(main, inv, feelings, stamina, doing, await loadFamily(db, await new DrizzleTwinRepository(db).listAll()), now)));
   } catch (e) {
     console.warn(`invitation decision for ${main.name} failed, using rules:`, (e as Error).message);
     return ruleAnswer(avg, tooTired);

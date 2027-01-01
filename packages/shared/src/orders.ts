@@ -52,12 +52,32 @@ export interface OwnerOrder {
   arrivedAt?: string | null;
   /** energy steps with their own rates (the kitchen: cook, carry, eat); wins over energyTo */
   energyPhases?: EnergyPhase[] | null;
+  /** village speed this order's times are made for (absent = normal speed); see fitToPace */
+  pace?: number;
 }
 
 /** How long an owner order overrides the twin's autonomous life. */
 export const ORDER_HOLD_MS = 10 * 60 * 1000;
 /** An action order holds the twin only for the walk + the performance. */
 export const ACT_HOLD_MS = 90 * 1000;
+
+/** A walk over to talk isn't sped up: its hold covers the talk, and the lines are read at normal speed. */
+const keepsRealTime = (o: OwnerOrder) => o.kind === "talk_to";
+
+/** A new order (written for normal speed) made for the village's speed: at 2x it holds the twin half as long. */
+export function fitToPace(order: OwnerOrder, speed: number): OwnerOrder {
+  if (speed === 1 || order.pace || keepsRealTime(order)) return order;
+  const from = Date.parse(order.issuedAt);
+  return { ...order, pace: speed, holdUntil: new Date(from + (Date.parse(order.holdUntil) - from) / speed).toISOString() };
+}
+
+/** The speed changed halfway: what is done stays done, what is left goes at the new speed. */
+export function repace(order: OwnerOrder, speed: number, now: number): OwnerOrder {
+  const old = order.pace ?? 1;
+  if (old === speed || keepsRealTime(order)) return order;
+  const move = (iso: string) => new Date(now + ((Date.parse(iso) - now) * old) / speed).toISOString();
+  return { ...order, pace: speed, holdUntil: move(order.holdUntil), ...(order.arrivedAt ? { arrivedAt: move(order.arrivedAt) } : {}) };
+}
 
 /** Still on its way: the order's place is where it is going, not where it is. */
 export function isWalking(order: OwnerOrder | null | undefined, now: Date): boolean {

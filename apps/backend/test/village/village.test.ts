@@ -2,9 +2,12 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { MAX_TWINS, DEFAULT_APPEARANCE, LAYOUT_VERSION } from "@aivillage/shared";
 import { startTestDb, type TestDb } from "../db/helpers.js";
 import {
-  ensureLocalOwner, villageInfo, createTwin, updateTwin, deactivateTwin, activateTwin, deleteTwin, VillageError
+  ensureLocalOwner, villageInfo, createTwin, updateTwin, deactivateTwin, activateTwin, deleteTwin, deleteAllTwins, VillageError
 } from "../../src/village/village.js";
 import { DrizzleTwinRepository } from "../../src/db/twinRepository.js";
+import { DrizzleConversationRepository, twinRefs } from "../../src/db/conversationRepository.js";
+import { DrizzleSettingsRepository } from "../../src/db/settingsRepository.js";
+import { queuedTwinIds, setQueuedSteps } from "../../src/sim/stepQueue.js";
 
 let tdb: TestDb;
 beforeEach(async () => { tdb = await startTestDb(); });
@@ -159,5 +162,78 @@ describe("createTwin stamina", () => {
     const t = await createTwin(tdb.db, { name: "Fresh", appearance: look, role: "villager" });
     expect(t.stamina).toBe(100);
     expect((await new DrizzleTwinRepository(tdb.db).getById(t.id))!.stamina).toBe(100);
+  });
+});
+
+describe("deleteAllTwins", () => {
+  const count = async (table: string) => (await sql().unsafe(`select count(*)::int as n from ${table}`))[0].n;
+
+  it("removes every twin, hidden ones too, with all their data; the owner and the AI settings stay", async () => {
+    const me = await createTwin(tdb.db, { name: "Memo", appearance: look, role: "main" });
+    const mom = await createTwin(tdb.db, { name: "Mom", appearance: look, role: "villager" });
+    const hidden = await createTwin(tdb.db, { name: "Ann", appearance: look, role: "villager" });
+    await deactivateTwin(tdb.db, hidden.id);
+    const { ownerId } = await villageInfo(tdb.db);
+    await sql().unsafe(`
+      insert into memories (twin_id, kind, content) values ('${hidden.id}', 'chat', 'x'), ('${me.id}', 'chat', 'y');
+      insert into relationships (from_twin_id, to_twin_id, score) values ('${mom.id}', '${me.id}', 10), ('${me.id}', '${hidden.id}', 20);
+      insert into chat_messages (twin_id, role, content) values ('${me.id}', 'owner', 'hi');
+      insert into approvals (user_id, twin_id, kind, payload) values ('${ownerId}', '${me.id}', 'social_move', '{}');
+      insert into structures (type, zone, built_by_twin_id) values ('bench', 'plaza', '${me.id}');
+      insert into projects (type, zone, steps_total) values ('bench', 'plaza', 3);
+    `);
+    await new DrizzleConversationRepository(tdb.db).add({ zone: "plaza", kind: "chat", twins: twinRefs([me, mom]), lines: [{ speaker: "Memo", text: "hi" }], moment: null });
+    await new DrizzleSettingsRepository(tdb.db).save({ provider: "anthropic", model: "m", apiKey: "test-key", baseUrl: null, chattiness: "busy" });
+    setQueuedSteps(me.id, [{ zone: "plaza", action: "sit", partner: null, narrative: "x" }]);
+
+    expect(await deleteAllTwins(tdb.db)).toBe(3);
+
+    for (const t of ["twins", "memories", "relationships", "chat_messages", "approvals", "conversations", "structures", "projects"]) {
+      expect(await count(t), t).toBe(0);
+    }
+    expect(queuedTwinIds()).toEqual([]);
+    expect(await villageInfo(tdb.db)).toMatchObject({ ownerId, mainTwinId: null, aiConfigured: true, twins: [], livingCount: 0 });
+    expect(await new DrizzleSettingsRepository(tdb.db).get()).toMatchObject({ apiKey: "test-key", chattiness: "busy" });
+  });
+
+  it("a slow AI answer can't bring a removed twin or its talk back", async () => {
+    const me = await createTwin(tdb.db, { name: "Memo", appearance: look, role: "main" });
+    const mom = await createTwin(tdb.db, { name: "Mom", appearance: look, role: "villager" });
+    await deleteAllTwins(tdb.db);
+    await new DrizzleTwinRepository(tdb.db).save({ ...me, locationZone: "network_hub" });
+    const talk = await new DrizzleConversationRepository(tdb.db).add({ zone: null, kind: "chat", twins: twinRefs([me, mom]), lines: [], moment: null });
+    expect(talk).toBeNull();
+    expect(await count("twins")).toBe(0);
+    expect(await count("conversations")).toBe(0);
+  });
+
+  it("a new twin can move in afterwards and becomes the main one", async () => {
+    await createTwin(tdb.db, { name: "Memo", appearance: look, role: "main" });
+    await deleteAllTwins(tdb.db);
+    const maya = await createTwin(tdb.db, { name: "Maya", appearance: look, role: "main" });
+    expect(await villageInfo(tdb.db)).toMatchObject({ mainTwinId: maya.id, livingCount: 1 });
+  });
+
+  it("an empty village is fine: nothing to remove", async () => {
+    expect(await deleteAllTwins(tdb.db)).toBe(0);
+  });
+
+  it("when removing fails, everyone stays and can still be saved", async () => {
+    const me = await createTwin(tdb.db, { name: "Memo", appearance: look, role: "main" });
+    await sql().unsafe("alter table conversations rename to conversations_away");
+    await expect(deleteAllTwins(tdb.db)).rejects.toThrow();
+    await new DrizzleTwinRepository(tdb.db).save({ ...me, name: "Memo 2" });
+    expect((await villageInfo(tdb.db)).twins.map((t) => t.name)).toEqual(["Memo 2"]);
+  });
+});
+
+describe("deleteTwin while an AI answer is on its way", () => {
+  it("the answer can't bring the twin back; a talk it had with someone who stays is kept", async () => {
+    const me = await createTwin(tdb.db, { name: "Memo", appearance: look, role: "main" });
+    const mom = await createTwin(tdb.db, { name: "Mom", appearance: look, role: "villager" });
+    await deleteTwin(tdb.db, mom.id);
+    await new DrizzleTwinRepository(tdb.db).save(mom);
+    expect(await new DrizzleTwinRepository(tdb.db).getById(mom.id)).toBeNull();
+    expect(await new DrizzleConversationRepository(tdb.db).add({ zone: null, kind: "chat", twins: twinRefs([me, mom]), lines: [], moment: null })).not.toBeNull();
   });
 });

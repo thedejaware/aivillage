@@ -1,8 +1,10 @@
 import { asc, eq } from "drizzle-orm";
-import { MAX_STAMINA, type Twin, type TwinRepository, type TwinRole } from "@aivillage/shared";
+import { MAX_STAMINA, fitToPace, type Twin, type TwinRepository, type TwinRole } from "@aivillage/shared";
 import type { DB } from "./client.js";
 import { twins } from "./schema.js";
 import { tellEndedStory } from "./storyWriter.js";
+import { isRemoved } from "./removedTwins.js";
+import { currentClock } from "../sim/villageTime.js";
 
 type Row = typeof twins.$inferSelect;
 
@@ -51,7 +53,8 @@ export class DrizzleTwinRepository implements TwinRepository {
       energy: twin.energy,
       energyUpdatedAt: new Date(twin.energyUpdatedAt),
       isNpc: twin.isNpc,
-      ownerOrder: twin.order ?? null,
+      // orders are written for normal speed; here, in one place, they get the village's speed
+      ownerOrder: twin.order ? fitToPace(twin.order, currentClock().speed) : null,
       appearance: twin.appearance ?? null,
       role: twin.role ?? "villager",
       active: twin.active ?? true,
@@ -59,6 +62,7 @@ export class DrizzleTwinRepository implements TwinRepository {
       stamina: twin.stamina ?? MAX_STAMINA
     };
     const [before] = await this.db.select({ order: twins.ownerOrder }).from(twins).where(eq(twins.id, twin.id)).limit(1);
+    if (isRemoved(twin.id)) return; // deleted while an AI answer was on its way: it doesn't come back
     await this.db.insert(twins).values(row).onConflictDoUpdate({ target: twins.id, set: row });
     // every order ends here, whoever ended it; a story that can't be saved never stops the twin
     try {

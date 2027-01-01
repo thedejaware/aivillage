@@ -76,11 +76,12 @@ const avgCalls = (mix: readonly (readonly [MomentKind | MainMomentKind, number])
 /**
  * AI calls per hour while the village is open (chat with your twin not included):
  * the others' moments + your twin's own moments + your twin's to-do lists.
+ * Moments keep real time at every village speed; a faster twin only finishes its to-do lists sooner.
  */
-export function callsPerHour(chattiness: Chattiness): number {
+export function callsPerHour(chattiness: Chattiness, speed = 1): number {
   const { minMs, maxMs } = MOMENT_PACE[chattiness];
   const momentsPerHour = 3_600_000 / ((minMs + maxMs) / 2);
-  const mainPlans = ACTIVITIES_PER_TWIN_HOUR / PLAN_STEPS;
+  const mainPlans = (ACTIVITIES_PER_TWIN_HOUR * speed) / PLAN_STEPS;
   return Math.round(momentsPerHour * (avgCalls(MOMENT_MIX) + avgCalls(MAIN_MIX)) + mainPlans);
 }
 

@@ -1,11 +1,13 @@
 import {
   ACTIONS, KITCHEN_DISHES, PLACES, PLAN_STEPS, MAX_STAMINA, TIRED_BELOW, ZONE_DISPLAY,
-  findAction, isOrderActive, isTired, kitchenEnergyPhases, labelFor, placeOf, restPlaceFor,
+  findAction, isOrderActive, isTired, kitchenEnergyPhases, placeOf, restPlaceFor,
   type Dish, type LlmClient, type PlaceId, type Relationship, type Twin
 } from "@aivillage/shared";
 import { activityDelta, dishNamed, isTiring, randomDish, staminaAfter, staminaOf, REST_ACTION } from "../sim/activity.js";
 import { plainStory } from "../sim/story.js";
+import { isDarkAt, timeLine } from "../sim/villageTime.js";
 import { ownLifeLines } from "./identity.js";
+import { NO_FAMILY, feelingLabel, roleIn, type Family } from "./family.js";
 
 /**
  * What a twin does next after finishing an activity (O13). The AI writes a short
@@ -57,12 +59,17 @@ export interface NextStepContext {
   nearbyTwinNames: string[];
   relationships: { name: string; label: string }[];
   ownerFacts: string[];
+  /** when it plans (default: now) */
+  now?: Date;
 }
 
 /** Activities shorter than this are gestures, not something to go and do. */
 const MIN_ACTIVITY_SECONDS = 20;
 
-function actionsAt(zone: PlaceId): PlaceActionOption[] {
+/** Lying in the sun needs a sun. */
+const NEEDS_SUN = new Set(["sunbathe"]);
+
+function actionsAt(zone: PlaceId, dark: boolean): PlaceActionOption[] {
   const place = placeOf(zone)!;
   const ids = [
     place.mainAction,
@@ -70,7 +77,7 @@ function actionsAt(zone: PlaceId): PlaceActionOption[] {
   ];
   return ids.flatMap((id) => {
     const def = findAction(id);
-    if (!def) return [];
+    if (!def || (dark && NEEDS_SUN.has(id))) return [];
     const refill = id === "sleep";
     return [{ id, label: def.label, stamina: refill ? MAX_STAMINA : activityDelta(def, zone), refill, tiring: isTiring(def, zone) }];
   });
@@ -82,11 +89,12 @@ function actionsAt(zone: PlaceId): PlaceActionOption[] {
  * Places with no room are left out.
  */
 export function placeOptions(twins: Twin[], selfId: string, now: Date): PlaceOption[] {
+  const dark = isDarkAt(now);
   return PLACES.flatMap((place) => {
     const taken = twins.filter((t) => t.id !== selfId && isOrderActive(t.order, now) && t.order!.zone === place.zone).length;
     const free = place.zone === "home" ? place.capacity : place.capacity - taken;
     if (free <= 0) return [];
-    return [{ zone: place.zone, name: ZONE_DISPLAY[place.zone] ?? place.label, free, actions: actionsAt(place.zone) }];
+    return [{ zone: place.zone, name: ZONE_DISPLAY[place.zone] ?? place.label, free, actions: actionsAt(place.zone, dark) }];
   });
 }
 
@@ -96,7 +104,8 @@ export function nextStepContext(
   all: Twin[],
   now: Date,
   relationships: Relationship[],
-  ownerFacts: string[]
+  ownerFacts: string[],
+  family: Family = NO_FAMILY
 ): NextStepContext {
   const last = twin.order;
   const lastDid = last?.action
@@ -104,19 +113,23 @@ export function nextStepContext(
     : last
       ? last.label
       : null;
-  const nameOf = new Map(all.map((t) => [t.id, t.name] as const));
+  // relatives first, also those it has no feeling about yet
+  const scores = new Map(relationships.filter((r) => r.fromTwinId === twin.id).map((r) => [r.toTwinId, r.score] as const));
+  const known = all
+    .filter((t) => t.id !== twin.id)
+    .map((t) => ({ id: t.id, name: t.name, score: scores.get(t.id) ?? 0, relative: roleIn(family, t.id, twin.id) !== null }))
+    .filter((t) => t.relative || t.score !== 0)
+    .sort((a, b) => Number(b.relative) - Number(a.relative) || Math.abs(b.score) - Math.abs(a.score));
+  const relatives = known.filter((t) => t.relative).length;
   return {
     stamina: staminaOf(twin, now),
     lastDid,
     lastZone: last?.zone ?? null,
     places: placeOptions(all, twin.id, now),
     nearbyTwinNames: all.filter((t) => t.id !== twin.id && !isOrderActive(t.order, now)).map((t) => t.name).slice(0, 6),
-    relationships: relationships
-      .filter((r) => r.fromTwinId === twin.id && r.score !== 0 && nameOf.has(r.toTwinId))
-      .sort((a, b) => Math.abs(b.score) - Math.abs(a.score))
-      .slice(0, 6)
-      .map((r) => ({ name: nameOf.get(r.toTwinId)!, label: labelFor(r.score) })),
-    ownerFacts: ownerFacts.slice(0, 4)
+    relationships: known.slice(0, Math.max(6, relatives)).map((t) => ({ name: t.name, label: feelingLabel(family, twin.id, t.id, t.score) })),
+    ownerFacts: ownerFacts.slice(0, 4),
+    now
   };
 }
 
@@ -158,11 +171,12 @@ export function buildNextStepPrompt(twin: Twin, ctx: NextStepContext, count: num
     .filter(Boolean)
     .join("\n");
   const rels = ctx.relationships.length > 0 ? ctx.relationships.map((r) => `- ${r.name}: ${r.label}`).join("\n") : "- you barely know anyone yet";
-  const stepShape = `{"zone":"<place id>","action":"<activity id>","dish":"<only for cook: the dish>","partner":<villager name or null>,"narrative":"<one vivid third-person sentence in the past tense, told after it is over; name nobody but the partner>"}`;
+  const stepShape = `{"zone":"<place id>","action":"<activity id>","dish":"<only for cook: the dish>","partner":<villager name or null>,"narrative":"<one vivid third-person sentence in the past tense, told after it is over; name nobody but the partner; no word about the hour, the sun or the light, which will have changed by then>"}`;
   const canCook = !tired && ctx.places.some((p) => p.zone === "kitchen");
   return [
     `You are ${twin.name}, living in AiVillage — a small village along one main street, from the shared house to the rollercoaster.`,
     `Personality: ${twin.traits.join(", ") || "unremarkable"}. Your goal: ${twin.goals.join(", ") || "find your place"}.`,
+    timeLine(ctx.now),
     `You just finished: ${ctx.lastDid ?? "nothing yet — your day is starting"}.`,
     `Your energy: ${ctx.stamina}/100.${tired ? " You are TIRED: go home and sleep now." : ""}`,
     `How you feel about people:\n${rels}`,

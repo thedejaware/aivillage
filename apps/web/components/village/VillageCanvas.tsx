@@ -11,10 +11,10 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { MapControls } from "@react-three/drei";
 
 type MapControlsImpl = React.ElementRef<typeof MapControls>;
-import { LAYOUT_VERSION, type WorldState } from "@aivillage/shared";
-import { VillageSim } from "../../lib/village/sim";
+import { LAYOUT_VERSION, type PlacePhase, type VillageClock, type WorldState } from "@aivillage/shared";
+import { VillageSim, advance } from "../../lib/village/sim";
 import { ISLAND_HALF, focusPoint } from "../../lib/village/layout";
-import { daynessAt } from "../../lib/village/clock";
+import { daynessAt, villageMs } from "../../lib/village/clock";
 import { targetFps } from "../../lib/village/frameBudget";
 import { guardControls } from "../../lib/village/controlsGuard";
 import { VillageWorld, VillageLighting } from "./World";
@@ -192,13 +192,12 @@ function FrameLimiter({ paused }: { paused: boolean }) {
 /**
  * Advances the simulation once per frame on its own clock: it only moves while
  * frames are drawn, so a hidden tab or a paused village resumes where it was
- * (nothing ends or jumps while nobody watches).
+ * (nothing ends or jumps while nobody watches). At a faster village speed the
+ * bodies get more time per frame.
  */
-function SimDriver({ sim, clock }: { sim: VillageSim; clock: React.MutableRefObject<number> }) {
+function SimDriver({ sim, clock, speed }: { sim: VillageSim; clock: React.MutableRefObject<number>; speed: number }) {
   useFrame((_, delta) => {
-    const dt = Math.min(0.1, Math.max(0.001, delta));
-    clock.current += dt;
-    sim.step(clock.current, dt);
+    advance(sim, clock, Math.min(0.1, Math.max(0.001, delta)), speed);
   });
   return null;
 }
@@ -210,6 +209,8 @@ export default function VillageCanvas({
   selectedId,
   onSelect,
   onOrderArrive,
+  onPhase,
+  clock,
   focusRequest,
   controlsRight = 16,
   paused = false,
@@ -222,6 +223,10 @@ export default function VillageCanvas({
   onSelect: (id: string | null) => void;
   /** fired once when a twin reaches the place its owner sent it */
   onOrderArrive?: (twinId: string, status: string, issuedAt: string | null) => void;
+  /** a twin started (or stopped) waiting, queueing or riding */
+  onPhase?: (twinId: string, phase: PlacePhase | null) => void;
+  /** the village's time of day and speed */
+  clock: VillageClock;
   /** bump `n` to glide the camera to twin `id` */
   focusRequest?: { id?: string; zone?: string; n: number } | null;
   /** keeps the camera buttons clear of the inspector card */
@@ -233,10 +238,15 @@ export default function VillageCanvas({
 }) {
   const onArriveRef = useRef(onOrderArrive);
   onArriveRef.current = onOrderArrive;
-  const sim = useMemo(() => new VillageSim({ onOrderArrive: (id, s, at) => onArriveRef.current?.(id, s, at) }), []);
+  const onPhaseRef = useRef(onPhase);
+  onPhaseRef.current = onPhase;
+  const sim = useMemo(() => new VillageSim({
+    onOrderArrive: (id, s, at) => onArriveRef.current?.(id, s, at),
+    onPhase: (id, p) => onPhaseRef.current?.(id, p)
+  }), []);
   const cameraApi = useRef<CameraApi | null>(null);
   const simClock = useRef(0);
-  const [dayness, setDayness] = useState(() => daynessAt(Date.now()));
+  const [dayness, setDayness] = useState(() => daynessAt(villageMs(clock, Date.now())));
 
   useEffect(() => {
     sim.reconcile(state, simClock.current);
@@ -270,9 +280,11 @@ export default function VillageCanvas({
 
   // the sky changes slowly — re-render the world twice a second, not every frame
   useEffect(() => {
-    const h = setInterval(() => setDayness(daynessAt(Date.now())), 500);
+    const show = () => setDayness(daynessAt(villageMs(clock, Date.now())));
+    show();
+    const h = setInterval(show, 500);
     return () => clearInterval(h);
-  }, []);
+  }, [clock]);
 
   useEffect(() => {
     if (!focusRequest) return;
@@ -317,7 +329,7 @@ export default function VillageCanvas({
               onSelect={onSelect}
             />
           ))}
-          <SimDriver sim={sim} clock={simClock} />
+          <SimDriver sim={sim} clock={simClock} speed={clock.speed} />
           <FrameLimiter paused={paused} />
           <CameraRig api={cameraApi} />
         </Canvas>

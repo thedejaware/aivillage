@@ -3,7 +3,7 @@ import {
   captionMs, toWorldState, DEFAULT_ZONES, DAILY_ENERGY, labelFor, isOrderActive,
   resolveAction, findAction, consentGiven, actHoldMs,
   type WorldState, type Twin, type Memory, type Structure, type LlmClient,
-  type BeatResult, type SocialMove
+  type BeatResult, type SocialMove, type FamilyRole
 } from "@aivillage/shared";
 import { getDb } from "../db/appDb.js";
 import type { DB } from "../db/client.js";
@@ -20,6 +20,8 @@ import { placesForBoth } from "./orderedTalk.js";
 import type { AgreedPlan } from "./together.js";
 import { isBusyNow, isSettledNow, orderEnergy, settled, staminaOf, withDish } from "./activity.js";
 import { plainStory, storyOr } from "./story.js";
+import { feelingChanged, feelingLabel, roleIn } from "../agent/family.js";
+import { loadFamily } from "../db/familyRepository.js";
 
 export interface DayResult {
   /** One WorldState snapshot per beat — the client plays these back over time. */
@@ -64,9 +66,11 @@ const MOVE_DELTAS: Record<SocialMove, [number, number]> = {
   reconcile: [14, 10]
 };
 
-const MOVE_NARRATIVE: Record<SocialMove, (a: string, b: string) => string> = {
+const MOVE_NARRATIVE: Record<SocialMove, (a: string, b: string, family: FamilyRole | null) => string> = {
   confront: (a, b) => `${a} squares up and confronts ${b} in front of everyone — weeks of tension finally boil over.`,
-  confess: (a, b) => `${a} pulls ${b} aside and tells them they are the best friend ${a} has in this village.`,
+  confess: (a, b, role) => role
+    ? `${a} pulls ${b} aside and says how much ${b}, ${a}'s ${role}, means to ${a}.`
+    : `${a} pulls ${b} aside and tells them they are the best friend ${a} has in this village.`,
   party: (a, b) => `${a} throws a party in ${b}'s honour — lights, music, the whole village invited.`,
   reconcile: (a, b) => `${a} walks up to ${b}, takes a breath, and offers to bury the hatchet.`
 };
@@ -123,12 +127,14 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
   const rel = new Map<string, number>();
   for (const r of await relRepo.listAll()) rel.set(`${r.fromTwinId}:${r.toTwinId}`, r.score);
   const scoreOf = (from: string, to: string) => rel.get(`${from}:${to}`) ?? 0;
-  const shift = async (from: string, to: string, delta: number): Promise<string | null> => {
+  const family = await loadFamily(db, loaded);
+  /** The new score when the feeling changed its name ("acquaintance" → "friend"), else null. */
+  const shift = async (from: string, to: string, delta: number): Promise<number | null> => {
     const before = labelFor(scoreOf(from, to));
     const updated = await relRepo.applyDelta(from, to, delta);
     rel.set(`${from}:${to}`, updated.score);
     const after = labelFor(updated.score);
-    return after !== before ? after : null;
+    return after !== before ? updated.score : null;
   };
 
   const structures: Structure[] = await structRepo.listAll(); // scenery
@@ -185,17 +191,17 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
     const [dAB, dBA] = MOVE_DELTAS[kind];
     const crossA = await shift(actor.id, target.id, dAB);
     const crossB = await shift(target.id, actor.id, dBA);
-    const line = MOVE_NARRATIVE[kind](actor.name, target.name);
+    const line = MOVE_NARRATIVE[kind](actor.name, target.name, roleIn(family, target.id, actor.id));
     remember(actor.id, "bigmove", line, 3);
     remember(target.id, "bigmove", line, 3);
     says[actor.id] = line;
     let moment: string | null = null;
-    if (crossB) {
-      moment = `${target.name} now sees ${actor.name} as a ${crossB}.`;
+    if (crossB !== null) {
+      moment = feelingChanged(target, actor, crossB, family);
       remember(actor.id, "moment", moment, 2);
       remember(target.id, "moment", moment, 2);
-    } else if (crossA) {
-      moment = `${actor.name} now sees ${target.name} as a ${crossA}.`;
+    } else if (crossA !== null) {
+      moment = feelingChanged(actor, target, crossA, family);
       remember(actor.id, "moment", moment, 2);
     }
     newConversations.push({ zone, kind: "bigmove", twins: twinRefs([actor, target]), lines: [{ speaker: actor.name, text: line }], moment });
@@ -211,9 +217,10 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
         w.twin = spent.twin;
         w.acted = true;
         const relations = loaded
-          .filter((o) => o.id !== w.twin.id && scoreOf(w.twin.id, o.id) !== 0)
-          .map((o) => ({ name: o.name, label: labelFor(scoreOf(w.twin.id, o.id)) as string }))
-          .slice(0, 6);
+          .filter((o) => o.id !== w.twin.id && (scoreOf(w.twin.id, o.id) !== 0 || roleIn(family, o.id, w.twin.id)))
+          .sort((a, b) => Number(Boolean(roleIn(family, b.id, w.twin.id))) - Number(Boolean(roleIn(family, a.id, w.twin.id))))
+          .map((o) => ({ name: o.name, label: feelingLabel(family, w.twin.id, o.id, scoreOf(w.twin.id, o.id)) }))
+          .slice(0, 9);
         try {
           w.pending = await planBeat(
             w.twin,
@@ -310,7 +317,7 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
           // whoever follows the player's order stays with it, whatever they talk about
           const free = ![w.twin, targetTwin].some((t) => isOrderActive(t.order, runStartedAt) && !t.order!.auto);
           const convo = await converse(
-            { a: w.twin, b: targetTwin, zone: venue, places: free ? placesForBoth(loaded, w.twin, targetTwin, runStartedAt) : [], scoreAtoB: scoreOf(w.twin.id, targetTwin.id), scoreBtoA: scoreOf(targetTwin.id, w.twin.id) },
+            { a: w.twin, b: targetTwin, zone: venue, places: free ? placesForBoth(loaded, w.twin, targetTwin, runStartedAt) : [], scoreAtoB: scoreOf(w.twin.id, targetTwin.id), scoreBtoA: scoreOf(targetTwin.id, w.twin.id), family },
             llm
           );
           const crossA = await shift(w.twin.id, targetTwin.id, convo.deltaAtoB);
@@ -326,7 +333,7 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
           const summary = convo.moment ?? `${w.twin.name} and ${targetTwin.name} talked: "${(myLine ?? convo.lines[0]).text}"`;
           w.recent.push(remember(w.twin.id, "chat", summary, convo.moment ? 2 : 1));
           remember(targetTwin.id, "chat", summary, convo.moment ? 2 : 1);
-          for (const cross of [crossA ? `${w.twin.name} now sees ${targetTwin.name} as a ${crossA}.` : null, crossB ? `${targetTwin.name} now sees ${w.twin.name} as a ${crossB}.` : null]) {
+          for (const cross of [crossA !== null ? feelingChanged(w.twin, targetTwin, crossA, family) : null, crossB !== null ? feelingChanged(targetTwin, w.twin, crossB, family) : null]) {
             if (cross) {
               remember(w.twin.id, "moment", cross, 2);
               remember(targetTwin.id, "moment", cross, 2);
@@ -349,10 +356,8 @@ export async function runDay(llm: LlmClient, opts: RunDayOptions = {}): Promise<
         remember(targetTwin.id, "bond", beatResult.narrative);
         says[w.twin.id] = beatResult.narrative;
         const cross = crossB ?? crossA;
-        if (cross) {
-          const who = crossB ? targetTwin.name : w.twin.name;
-          const whom = crossB ? w.twin.name : targetTwin.name;
-          const momentText = `${who} now sees ${whom} as a ${cross}.`;
+        if (cross !== null) {
+          const momentText = crossB !== null ? feelingChanged(targetTwin, w.twin, cross, family) : feelingChanged(w.twin, targetTwin, cross, family);
           remember(w.twin.id, "moment", momentText, 2);
           remember(targetTwin.id, "moment", momentText, 2);
         }

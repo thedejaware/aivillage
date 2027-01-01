@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_ZONES, ZONE_DISPLAY, ZONE_TAGLINE, ACTIONS, KITCHEN_DISHES, MAX_STAMINA, TIRED_BELOW, findAction, isOrderActive, isWalking, labelFor, placeOf } from "@aivillage/shared";
+import { DEFAULT_ZONES, ZONE_DISPLAY, ZONE_TAGLINE, ACTIONS, KITCHEN_DISHES, MAX_STAMINA, TIRED_BELOW, findAction, isOrderActive, isWalking, placeOf } from "@aivillage/shared";
 import type { Twin, Memory, LlmClient, LlmTool, ToolTurn, TwinCommand, OwnerOrder, PerformedAction } from "@aivillage/shared";
 import type { DB } from "../db/client.js";
 import { getDb } from "../db/appDb.js";
@@ -11,6 +11,9 @@ import { normalizeZone, isPlainQuestion, isShortOrder, parseCommand, commandAck,
 import { dishNamed, orderEnergy, settled, staminaOf } from "../sim/activity.js";
 import { clearQueuedSteps, queuedSteps } from "../sim/stepQueue.js";
 import { executeCommand } from "./executeCommand.js";
+import { timeLine } from "../sim/villageTime.js";
+import { feelingWords } from "../agent/family.js";
+import { loadFamily } from "../db/familyRepository.js";
 import { ownLifeLines, spokenReply } from "../agent/identity.js";
 
 export { normalizeZone, spokenReply };
@@ -43,6 +46,8 @@ export interface ChatContext {
   myZone: string;
   /** what it really does next, in order ("swim at THE POOL"); empty = nothing planned */
   plans?: string[];
+  /** when this is said (default: now) */
+  now?: Date;
 }
 
 const at = (zone: string | null | undefined) => (zone ? ` at ${ZONE_DISPLAY[zone] ?? zone}` : "");
@@ -91,10 +96,11 @@ function contextLines(twin: Twin, ctx: ChatContext, message: string): string[] {
     `THE VILLAGE MAP (you know every corner of it). Venues (zone id = name):`,
     map,
     `You are ${isWalking(twin.order, new Date()) ? "on your way to" : "currently at"} ${ZONE_DISPLAY[ctx.myZone] ?? ctx.myZone}. Your energy: ${staminaOf(twin)}/100 (below ${TIRED_BELOW} you are tired and need rest).`,
+    timeLine(ctx.now),
     `Right now you are: ${isOrderActive(twin.order, new Date()) ? twin.order!.label : "nothing special"}.`,
     `What you will do next: ${ctx.plans?.length ? ctx.plans.join(", then ") : "not decided yet"}.`,
     `Stay with these facts when you speak: never claim another place, activity or plan than the ones above (what you did before is over). Something not decided is only an idea ("maybe I'll…"). Only an order you act on right now with a tool changes this.`,
-    `Who is where right now:`,
+    `Who is where right now, and who they are to you (family is a fact and stays family, whatever you feel; call them as one does in a family):`,
     people,
     `Your recent village life:\n${life}`,
     facts,
@@ -438,20 +444,22 @@ export async function chatWithTwin(
   const villagerNames = others.map((t) => t.name);
 
   const relRepo = new DrizzleRelationshipRepository(db);
-  const [history, memories, myRels] = await Promise.all([
+  const [history, memories, myRels, family] = await Promise.all([
     chatRepo.recent(twin.id, HISTORY_TURNS),
     memRepo.recent(twin.id, 40),
-    relRepo.listFrom(twin.id)
+    relRepo.listFrom(twin.id),
+    loadFamily(db, all)
   ]);
-  const feelingByTwinId = new Map(myRels.filter((r) => r.score !== 0).map((r) => [r.toTwinId, labelFor(r.score) as string]));
+  const feelingFor = (id: string) => feelingWords(family, twin.id, id, myRels.find((r) => r.toTwinId === id)?.score ?? 0);
   const ctx: ChatContext = {
     history,
     // orders are in the chat itself; as memories they would push out what really happened
     villageMemories: memories.filter((m) => m.kind !== OWNER_FACT_KIND && m.kind !== "order").slice(0, 8),
     ownerFacts: memories.filter((m) => m.kind === OWNER_FACT_KIND).map((m) => m.content).slice(0, 8),
-    villagers: others.map((t) => ({ name: t.name, zone: t.locationZone, feeling: feelingByTwinId.get(t.id), onTheWay: isWalking(t.order, now()) })),
+    villagers: others.map((t) => ({ name: t.name, zone: t.locationZone, feeling: feelingFor(t.id), onTheWay: isWalking(t.order, now()) })),
     myZone: twin.locationZone,
-    plans: plansOf(twin, now())
+    plans: plansOf(twin, now()),
+    now: now()
   };
 
   let parsed: ChatReply = { reply: "", facts: [], goal: null, command: null };

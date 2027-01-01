@@ -30,8 +30,8 @@ const CSS = `
 /** friend-ish → green, rival-ish → red, the rest neutral. */
 function relTone(label: string): Tone {
   const l = label.toLowerCase();
-  if (l.includes("friend")) return "green";
-  if (l === "rival" || l === "nemesis") return "red";
+  if (l.includes("friend") || l === "warm" || l === "very close") return "green";
+  if (l === "rival" || l === "nemesis" || l === "upset" || l === "furious") return "red";
   return "grey";
 }
 
@@ -217,18 +217,24 @@ export function Inspector({
             </Section>
           )}
 
-          {detail.relationships.length > 0 && (
-            <Section title="Friends & rivals">
+          {[
+            { title: "Family", list: detail.relationships.filter((r) => r.family) },
+            { title: "Friends & rivals", list: detail.relationships.filter((r) => !r.family) }
+          ].filter((g) => g.list.length > 0).map((g) => (
+            <Section key={g.title} title={g.title}>
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {detail.relationships.map((r) => (
+                {g.list.map((r) => (
                   <div key={r.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <button type="button" className="hud-link" onClick={() => onSelect(r.id)} title={`Open ${r.name}'s profile`} style={{ fontSize: 13 }}>{r.name}</button>
-                    <span style={pill(relTone(r.label))}>{r.label}</span>
+                    <span style={{ fontSize: 13, minWidth: 0 }}>
+                      <button type="button" className="hud-link" onClick={() => onSelect(r.id)} title={`Open ${r.name}'s profile`}>{r.name}</button>
+                      {r.family && <span style={{ color: C.muted }}> · {r.family}</span>}
+                    </span>
+                    <span style={pill(relTone(r.label))} title={r.family ? `How ${detail.name} feels about ${r.name} now` : undefined}>{r.label}</span>
                   </div>
                 ))}
               </div>
             </Section>
-          )}
+          ))}
 
           {detail.recent.length > 0 && (
             <Section title="Recent life">
