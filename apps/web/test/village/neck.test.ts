@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { neckSize, neckSurface, neckline, rounder, smoothAround } from "../../components/village/avatar/real/neck";
+import { intoNeck, neckSize, neckSurface, neckline, underSkull, rounder, smoothAround } from "../../components/village/avatar/real/neck";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -32,6 +32,24 @@ describe("clean surfaces", () => {
     expect(n.x).toBeCloseTo(0.05, 3);
     expect(n.z).toBeCloseTo(0.045, 3);
     expect(n.cz).toBeCloseTo(-0.025, 3);
+  });
+
+  it("tucks the old hair edge under the skull, but leaves the face alone", () => {
+    const skull = { c: V(0, 1.5, 0), r: V(0.08, 0.1, 0.1) }, edge = V(0.02, 1.57, 0.09), face = V(0.02, 1.57, 0.09);
+    const deep = (v: THREE.Vector3) => Math.hypot(v.x / 0.08, (v.y - 1.5) / 0.1, v.z / 0.1);
+    expect(deep(edge)).toBeGreaterThan(1.1); // sticks out before
+    underSkull(edge, skull, 1);
+    expect(deep(edge)).toBeLessThan(1);
+    expect(deep(edge)).toBeGreaterThan(0.95); // just below the surface
+    underSkull(face, skull, 0);
+    expect(face.toArray()).toEqual([0.02, 1.57, 0.09]);
+  });
+
+  it("bends the skin under the jaw into the neck", () => {
+    const thin = { x: 0.05, z: 0.045, cz: -0.02 }, out = V(0.08, 1.4, -0.02), inside = V(0.01, 1.4, -0.02);
+    intoNeck(out, thin, 1); intoNeck(inside, thin, 1);
+    expect(out.x).toBeLessThan(0.05);
+    expect(inside.x).toBeCloseTo(0.01, 6);
   });
 
   it("finds the neckline by the chin, and says so when there is none", () => {

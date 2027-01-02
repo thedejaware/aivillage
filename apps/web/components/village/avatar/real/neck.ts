@@ -54,7 +54,8 @@ export function neckSize(s: Src, chinY: number): { x: number; z: number; cz: num
   const { x, lo, hi } = at(chinY - .058), thin = .07; let back = lo;
   for (let up = .01; hi - back < thin && up < .07; up += .01) back = Math.min(back, at(chinY - .058 + up).lo);
   back = Math.min(back, hi - thin);
-  return { x, z: (hi - back) / 2, cz: (hi + back) / 2 };
+  if (hi - back > .104) back = hi - .104; // not the back of the skull
+  return { x: Math.max(x, .049), z: (hi - back) / 2, cz: (hi + back) / 2 };
 }
 
 /** A closed tube surface from rings of points (from low to high), with bones by height: 3 = upper back, 4 = neck, 5 = head. */
@@ -88,6 +89,22 @@ export function neckSurface(at: Record<string, THREE.Vector3>, size: { x: number
   rings.push(rings[K].map((v) => new THREE.Vector3(v.x * .01, v.y + .004, size.cz + .006 + (v.z - size.cz - .006) * .01))); // a lid: no sky between the head and the neck
   const lo = at.Spine.y, hi = at.neck.y;
   return loft(rings, (y) => (y < hi + .02 ? [3, 4, THREE.MathUtils.smoothstep(y, lo, hi + .02)] : [4, 5, .75 * THREE.MathUtils.smoothstep(y, hi + .02, top)]));
+}
+
+/** The bare skull: middle and radii; the lower half is longer. */
+export interface Skull { c: THREE.Vector3; r: THREE.Vector3 }
+const depth = (v: THREE.Vector3, s: Skull) => Math.hypot((v.x - s.c.x) / s.r.x, (v.y - s.c.y) / (s.r.y * (v.y < s.c.y ? 1.35 : 1)), (v.z - s.c.z) / s.r.z);
+/** Moves a point of the head just below the skull (amount 0..1): a cut-off hair edge disappears there. */
+export function underSkull(v: THREE.Vector3, s: Skull, amount: number): THREE.Vector3 {
+  if (amount <= 0) return v;
+  const deep = depth(v, s);
+  return deep < .01 ? v : v.sub(s.c).multiplyScalar(1 + (.985 / deep - 1) * amount).add(s.c);
+}
+/** Moves a point that is outside the neck into it (amount 0..1): the jaw runs into the neck without an edge. */
+export function intoNeck(v: THREE.Vector3, thin: { x: number; z: number; cz: number }, amount: number): THREE.Vector3 {
+  const far = Math.hypot(v.x / thin.x, (v.z - thin.cz) / thin.z);
+  if (amount <= 0 || far <= .84) return v;
+  const k = 1 + (.84 / far - 1) * amount; v.x *= k; v.z = thin.cz + (v.z - thin.cz) * k; return v;
 }
 
 /** A flat sewn band on the edge of the neck hole. */

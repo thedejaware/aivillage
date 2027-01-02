@@ -18,6 +18,8 @@ export interface RealLook {
   body: Body;
   /** the model the head comes from */
   head: Who;
+  /** two heads have damaged ears (hidden under the hair of their model): where hair shows them, they get these */
+  ears: Outfit | null;
   /** man short, woman long, dress bun, hoodie afro, suit curls, overalls pigtails */
   hair: Who | "none";
   cut: HairCut;
@@ -53,6 +55,8 @@ const TOP: Record<string, Who> = {
   tshirt_jeans: "man", shirt_shorts: "man", overalls: "overalls", suit: "suit", hoodie: "hoodie", tracksuit: "hoodie", sweater_skirt: "dress", dress: "dress"
 };
 
+/** Hair that covers the ears. */
+const OVER_EARS = new Set(["long", "bob", "afro"]), BAD_EARS = new Set<Who>(["woman", "hoodie"]);
 const WIDTH: Record<string, number> = { slim: 0.94, average: 1, athletic: 1.04, curvy: 1.07, broad: 1.12 };
 
 function bodyFor(a: Appearance): Body {
@@ -68,9 +72,10 @@ const dark = (hex: string) => { const n = parseInt(hex.slice(1), 16); return ((n
 export function realLook(a: Appearance): RealLook {
   const [hair, cut] = HAIR[a.hair] ?? HAIR.short;
   const tucked = HATS.has(a.accessory) && hair !== "none" && !UNDER_HAT.has(a.hair);
-  const topColor = colorHex(OUTFIT_COLORS, a.outfitColor), sweater = a.outfit === "sweater_skirt";
+  const head = HEAD[a.head] ?? bodyFor(a), topColor = colorHex(OUTFIT_COLORS, a.outfitColor), sweater = a.outfit === "sweater_skirt";
   return {
-    body: bodyFor(a), head: HEAD[a.head] ?? bodyFor(a),
+    body: bodyFor(a), head,
+    ears: BAD_EARS.has(head) && (tucked || !OVER_EARS.has(a.hair)) ? "overalls" : null,
     hair: tucked ? "none" : hair, cut: tucked ? "full" : cut,
     buzz: tucked || a.hair === "buzz" || a.hair === "mohawk",
     top: TOP[a.outfit] ?? "man",
@@ -92,6 +97,7 @@ export function modelsFor(l: RealLook): Who[] {
   const use = new Set<Who>([l.body, l.head, l.top]);
   if (l.hair !== "none") use.add(l.hair);
   if (l.sleeves) use.add(l.sleeves);
+  if (l.ears) use.add(l.ears);
   if (l.legs === "shorts") use.add("dress");
   for (const w of [...use]) if (isOutfit(w)) use.add(MEASURED_ON[w]);
   return [...use];

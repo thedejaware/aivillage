@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BLUSH, BROWS, DEFAULT_APPEARANCE, EYE_COLORS, EYE_SHAPES, FACES, FACE_SHAPES, FACIAL_HAIR, LASHES, LIP_COLORS, MOUTHS, NOSES, type Appearance
 } from "@aivillage/shared";
-import { MOUTH_MOOD, faceSettings } from "../../components/village/avatar/real/face";
+import { MOUTH_MOOD, SPOTS, faceSettings, lipHeight } from "../../components/village/avatar/real/face";
 
 const base: Appearance = { ...DEFAULT_APPEARANCE, face: "smile", faceShape: "oval", eyeShape: "almond", eyeColor: "brown", brows: "natural", lashes: "natural", nose: "straight", mouth: "natural", lipColor: "natural", blush: "soft", facialHair: "none" };
 const settings = (over: Partial<Appearance>) => JSON.stringify(faceSettings({ ...base, ...over }));
@@ -34,6 +34,15 @@ describe("the Face tab changes a realistic face", () => {
     expect(height("long") - height("round")).toBeGreaterThan(18);
     for (const s of FACE_SHAPES) { const f = faceSettings({ ...base, faceShape: s.id }); for (const v of f.shape) expect(Math.abs(v)).toBeLessThan(0.35); for (const v of f.skull) expect(Math.abs(v)).toBeLessThan(0.2); }
     for (const s of EYE_SHAPES) { const [x, y] = faceSettings({ ...base, eyeShape: s.id }).eye; expect(Math.min(x, y)).toBeGreaterThan(0.6); expect(Math.max(x, y)).toBeLessThan(1.45); }
+  });
+
+  it("full lips are fuller on every head, but never thicker than 2.7 cm", () => {
+    for (const [who, s] of Object.entries(SPOTS)) {
+      const model = s.lips[0] + s.lips[1], full = model * lipHeight(who as keyof typeof SPOTS, 1.95);
+      expect(full, who).toBeLessThan(0.0271);
+      expect(full, who).toBeGreaterThan(model * 1.35);
+      expect(lipHeight(who as keyof typeof SPOTS, 0.4)).toBe(0.4);
+    }
   });
 
   it("expressions do what their icons show", () => {

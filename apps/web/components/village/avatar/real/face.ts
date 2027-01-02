@@ -34,7 +34,7 @@ export interface FaceSettings {
   brows: [number, number, number];
 }
 
-const SHAPE: Record<string, N4> = { oval: [0, 0, 0, 0], round: [0.13, -0.009, 0.02, 0.15], heart: [-0.2, 0.004, -0.1, 0.1], square: [0.19, 0.002, 0.1, 0.03], long: [-0.08, 0.02, 0.02, -0.08], soft: [0.15, -0.005, 0.03, 0.02] };
+const SHAPE: Record<string, N4> = { oval: [0, 0, 0, 0], round: [0.13, -0.009, 0.02, 0.15], heart: [-0.2, 0.004, -0.1, 0.1], square: [0.14, 0.002, 0.06, 0.02], long: [-0.08, 0.02, 0.02, -0.08], soft: [0.15, -0.005, 0.03, 0.02] };
 const SKULL: Record<string, [number, number, number]> = { oval: [0, 0, 0], round: [0.07, -0.05, 0], heart: [0.03, 0.01, 0.07], square: [0.05, -0.01, 0.03], long: [-0.07, 0.07, 0], soft: [0.01, 0, -0.06] };
 const EYE: Record<string, N4> = { almond: [1, 1, 0, 0], round: [0.96, 1.34, -0.06, 0], wide: [1.26, 1.36, 0, 0], narrow: [1.06, 0.66, 0.05, 0], upturned: [1.06, 0.95, 0.32, 0], hooded: [1.03, 0.9, -0.1, 0.42] };
 const NOSE: Record<string, N4> = { straight: [1, 0, 0, 0], button: [0.86, 0.013, 0.002, -0.008], small: [0.6, 0.004, -0.01, -0.003], round: [1.5, 0.001, 0.01, -0.004], wide: [1.85, -0.001, -0.002, 0], pointed: [0.58, -0.006, 0.018, 0.008] };
@@ -102,7 +102,7 @@ export const SPOTS: Record<Who, Spots> = {
     bl: [-0.0168, 1.5638, -0.0625, 1.557], br: [0.0155, 1.5635, 0.062, 1.557], brow: [0.0053, 0.0062], head: [0, 1.4188, 1.488, 0.062], lid: "#95634b", lip: "#a85a4c", skin: "#9e6a50", stubble: false
   },
   suit: {
-    l: [-0.0335, 1.5505, 0.0157, 0.0083], r: [0.0317, 1.5505, 0.0155, 0.0083], il: [-0.032, 1.5505, 0.0087, 0], ir: [0.0288, 1.5507, 0.0087, 0], m: [-0.0001, 1.4805, 0.0319, 0.0115], lips: [0.0045, 0.0065],
+    l: [-0.0335, 1.5505, 0.0157, 0.0083], r: [0.0317, 1.5505, 0.0155, 0.0083], il: [-0.032, 1.5505, 0.0087, 0], ir: [0.0288, 1.5507, 0.0087, 0], m: [-0.0001, 1.4805, 0.0335, 0.0115], lips: [0.0068, 0.0098],
     bl: [-0.0155, 1.5783, -0.0595, 1.57], br: [0.0118, 1.5783, 0.0588, 1.57], brow: [0.0055, 0.0047], head: [0, 1.43, 1.505, 0.064], lid: "#eca383", lip: "#ee8a74", skin: "#f0ae8c", stubble: false
   }
 };
@@ -189,12 +189,14 @@ export function spotsOf(head: Who, by: { y: number } = { y: 0 }): Spots {
   return { ...S, l: up(S.l), r: up(S.r), il: up(S.il), ir: up(S.ir), m: up(S.m), bl: both(S.bl), br: both(S.br), head: [S.head[0], S.head[1] + by.y, S.head[2] + by.y, S.head[3]] };
 }
 const v4 = (a: readonly number[]) => ({ value: new THREE.Vector4(a[0], a[1], a[2] ?? 0, a[3] ?? 0) }), col = (h: string) => ({ value: new THREE.Color(h) });
+/** How much higher the lips get on this head: some models already have thick lips. */
+export const lipHeight = (head: Who, want: number) => (want <= 1 ? want : Math.min(want, .027 / (SPOTS[head].lips[0] + SPOTS[head].lips[1])));
 export type FaceUniforms = ReturnType<typeof faceUniforms>;
 /** Uniforms of one person's face; `front` = depth where the face starts. */
 export function faceUniforms(head: Who, f: FaceSettings, front: number, moved: THREE.Vector3) {
   const S = spotsOf(head, moved), dark = (h: string, k: number) => { const c = new THREE.Color(h); return { value: c.multiplyScalar(k) }; };
   return {
-    uEL: v4(S.l), uER: v4(S.r), uM: v4(S.m), uFace: v4([f.lids, 0, 0, front]), fHead: v4(S.head), fShape: v4(f.shape), fEye: v4(f.eye), fNose: v4(f.nose), fMouth: v4(f.mouth), fMood: v4([0, 0, f.wink, 0]),
+    uEL: v4(S.l), uER: v4(S.r), uM: v4(S.m), uFace: v4([f.lids, 0, 0, front]), fHead: v4(S.head), fShape: v4(f.shape), fEye: v4(f.eye), fNose: v4(f.nose), fMouth: v4([f.mouth[0], lipHeight(head, f.mouth[1]), f.mouth[2], f.mouth[3]]), fMood: v4([0, 0, f.wink, 0]),
     fIL: v4(S.il), fIR: v4(S.ir), fBL: v4(S.bl), fBR: v4(S.br), fBrow: v4(f.brow), fBrow0: v4(S.brow), fLip: v4([...S.lips, 0, f.lipAmount]), fLipC: col(f.lip), uLid: col(S.lid), uLip: col(S.lip), fSkin: col(S.skin),
     fIris: col(f.iris), fBrowC: dark(f.browColor, 0.62), fBeardC: dark(f.beardColor, 1.1), fPaint: v4([f.blush, f.lashes, f.beard, S.stubble ? 1 : 0]), fSkull: v4([...f.skull, 0]), fEyeY: { value: (S.l[1] + S.r[1]) / 2 }, fBrow2: v4([...f.brows, f.tongue])
   };

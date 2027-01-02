@@ -61,6 +61,15 @@ describe("which parts a saved look uses", () => {
     expect(modelsFor(look({ gender: "male", hair: "afro", outfit: "shirt_shorts" }))).toEqual(expect.arrayContaining(["man", "hoodie", "dress", "woman"]));
   });
 
+  it("gives the two heads with damaged ears the ears of another model when the hair shows them", () => {
+    expect(look({ head: "w4", hair: "bald" }).ears).toBe("overalls");
+    expect(look({ head: "w1", hair: "bun" }).ears).toBe("overalls");
+    expect(look({ head: "w1", hair: "long" }).ears).toBeNull();
+    expect(look({ head: "w4", hair: "afro" }).ears).toBeNull();
+    expect(look({ head: "w2", hair: "bald" }).ears).toBeNull();
+    expect(modelsFor(look({ head: "w4", hair: "bald", outfit: "hoodie" }))).toContain("overalls");
+  });
+
   it("tells a buzz cut from a bald head", () => {
     expect(look({ hair: "buzz" })).toMatchObject({ hair: "none", buzz: true });
     expect(look({ hair: "bald" })).toMatchObject({ hair: "none", buzz: false });
