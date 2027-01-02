@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import * as THREE from "three";
+import { neckSize, neckSurface, neckline, rounder, smoothAround } from "../../components/village/avatar/real/neck";
+
+const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+describe("clean surfaces", () => {
+  it("smooths a ragged edge but keeps its size", () => {
+    const rough = Array.from({ length: 40 }, (_, i) => 0.06 + (i % 2 ? 0.01 : -0.01)), s = smoothAround(rough, 4);
+    for (const v of s) expect(v).toBeCloseTo(0.06, 5);
+  });
+
+  it("makes one closed neck from under the neckline up into the head", () => {
+    const at = { Spine: V(0, 1.25, 0), neck: V(0, 1.33, 0) }, ring = { cx: 0, cz: 0.01, r: new Array(40).fill(0.075), y: new Array(40).fill(1.31) };
+    const g = neckSurface(at, { x: 0.042, z: 0.045, cz: 0.01 }, 1.38, ring), b = new THREE.Box3().setFromBufferAttribute(g.attributes.position as THREE.BufferAttribute);
+    expect(b.min.y).toBeLessThan(1.31);
+    expect(b.max.y).toBeGreaterThan(1.4);
+    expect(b.max.x).toBeCloseTo(0.081, 3); // as wide as the neck hole at the bottom
+    for (let i = 0; i < 40; i++) expect(g.attributes.normal.getX(i * 1) * Math.cos((Math.PI * 2 * i) / 40) + g.attributes.normal.getZ(i) * Math.sin((Math.PI * 2 * i) / 40)).toBeGreaterThan(0); // looks outward
+  });
+
+  it("closes the top of the neck, so no sky shows between the head and the neck", () => {
+    const at = { Spine: V(0, 1.25, 0), neck: V(0, 1.33, 0) }, g = neckSurface(at, { x: 0.042, z: 0.045, cz: 0.01 }, 1.38, null), P = g.attributes.position, n = P.count;
+    for (let i = n - 40; i < n; i++) expect(Math.hypot(P.getX(i), P.getZ(i) - 0.016)).toBeLessThan(0.002);
+  });
+
+  it("measures the whole neck when a collar hides its back", () => {
+    // skin in front (z 0.02) at every height; behind (z -0.07) only above the collar
+    const pos: number[] = [], chin = 1.4, tri = (x: number, y: number, z: number) => pos.push(x, y, z, -x, y, z, 0, y + 0.004, z);
+    for (let y = chin - 0.08; y < chin; y += 0.006) { tri(0.05, y, 0.02); if (y > chin - 0.035) tri(0.04, y, -0.07); }
+    const s = { pos: new Float32Array(pos), idx: Array.from({ length: pos.length / 3 }, (_, i) => i), tri: new Uint8Array(pos.length / 9) } as never, n = neckSize(s, chin);
+    expect(n.x).toBeCloseTo(0.05, 3);
+    expect(n.z).toBeCloseTo(0.045, 3);
+    expect(n.cz).toBeCloseTo(-0.025, 3);
+  });
+
+  it("finds the neckline by the chin, and says so when there is none", () => {
+    // a ring of cloth triangles at 1.37 with skin triangles inside it, chin at 1.45
+    const pos: number[] = [], tri: number[] = [], nb: number[][] = [], n = 40;
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, b = ((i + 1) / n) * Math.PI * 2, p = (r: number, q: number, y: number) => [Math.cos(q) * r, y, Math.sin(q) * r]; pos.push(...p(0.07, a, 1.37), ...p(0.07, b, 1.37), ...p(0.08, a, 1.36), ...p(0.07, a, 1.37), ...p(0.07, b, 1.37), ...p(0.06, a, 1.38)); tri.push(2, 0); nb.push([i * 2 + 1], [i * 2]); }
+    const s = { pos: new Float32Array(pos), idx: Array.from({ length: pos.length / 3 }, (_, i) => i), tri: new Uint8Array(tri), at: { neck: V(0, 1.3, 0), Spine: V(0, 1.2, 0) } } as never;
+    const ring = neckline(s, nb, 1.45)!;
+    for (let i = 0; i < 40; i++) { expect(ring.y[i]).toBeCloseTo(1.3667, 2); expect(ring.r[i]).toBeGreaterThan(0.06); }
+    expect(neckline(s, nb, 1.9)).toBeNull();
+  });
+
+  it("turns a rough ball into a rounder one", () => {
+    const ball = new THREE.IcosahedronGeometry(1, 1), P = ball.attributes.position;
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", P); g.setAttribute("normal", P.clone()); g.setIndex(Array.from({ length: P.count }, (_, i) => i));
+    const off = (x: THREE.BufferGeometry) => { const p = x.attributes.position, ix = x.index!.array; let m = 0; for (let t = 0; t < ix.length; t += 3) m = Math.max(m, 1 - V(0, 0, 0).add(V(p.getX(ix[t]), p.getY(ix[t]), p.getZ(ix[t]))).add(V(p.getX(ix[t + 1]), p.getY(ix[t + 1]), p.getZ(ix[t + 1]))).add(V(p.getX(ix[t + 2]), p.getY(ix[t + 2]), p.getZ(ix[t + 2]))).multiplyScalar(1 / 3).length()); return m; };
+    const r = rounder(g);
+    expect(r.index!.count).toBe(g.index!.count * 4);
+    expect(off(r)).toBeLessThan(off(g) * 0.45);
+  });
+});

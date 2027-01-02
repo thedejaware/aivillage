@@ -739,7 +739,7 @@ describe("the kitchen: prep → cook → carry → eat", () => {
     expect(counter.kind).toBe("counter");
     const i = Number(counter.id.split("-")[1]);
     expect(memo.yaw).toBeCloseTo(counter.yaw, 5); // facing the island
-    expect(avatarPose(memo, t0)).toMatchObject({ anim: "chop", seated: false, item: null });
+    expect(avatarPose(memo, t0)).toMatchObject({ anim: "chop", seated: false, item: null, dish: "pasta" });
     expect(bodyLift(memo)).toBeCloseTo(SEAT_Y.counter, 5);
     // the whole station and a seat are claimed up front
     expect(sim.spots.filter((s) => s.busyBy === "memo").map((s) => s.kind).sort()).toEqual(["counter", "stove", "table"]);

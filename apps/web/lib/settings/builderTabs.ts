@@ -5,7 +5,7 @@
  */
 
 import {
-  ACCESSORIES, BLUSH, BROWS, BUILDS, DEFAULT_APPEARANCE, EYE_COLORS, EYE_SHAPES, FACES, FACE_SHAPES, FACIAL_HAIR,
+  ACCESSORIES, BLUSH, BROWS, BUILDS, DEFAULT_APPEARANCE, EYE_COLORS, EYE_SHAPES, FACES, FACE_SHAPES, FACIAL_HAIR, HEADS,
   HAIRSTYLES, HAIR_COLORS, HEIGHTS, LASHES, LIP_COLORS, MOUTHS, NOSES, OUTFITS, OUTFIT_COLORS, SKIN_TONES,
   validateAppearance, withGender, type Appearance, type ColorOption, type Option
 } from "@aivillage/shared";
@@ -42,6 +42,7 @@ export const BUILDER_TABS: TabDef[] = [
   {
     id: "face", label: "Face", focus: "face",
     fields: [
+      tile("head", "Face", HEADS),
       tile("faceShape", "Face shape", FACE_SHAPES),
       tile("face", "Expression", FACES),
       tile("eyeShape", "Eyes", EYE_SHAPES),

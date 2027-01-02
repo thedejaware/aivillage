@@ -1,24 +1,32 @@
 "use client";
 
 /**
+ * `Avatar` shows the realistic villager (real/person.ts); the chibi one below is the fallback while there
+ * are no 3D models (loading failed).
+ *
  * A chibi villager built from code: a rig of groups (hips → spine → head,
  * shoulders → elbows → hands, thighs → knees → feet) covered in rounded,
  * cached primitives. `pose()` is read every frame inside useFrame — no React
  * state per frame. Feet at the origin, facing +Z, ~1.05 tall at scale 1.
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { colorHex, HAIR_COLORS, OUTFIT_COLORS, SKIN_TONES, type Appearance } from "@aivillage/shared";
 import { bodyShape, headShape } from "./features";
 import type { AvatarPose } from "./types";
+import { BIKE_BIG } from "./real/fit";
+import { CuttingFood } from "./real/CuttingFood";
+import { modelsFor, realLook, type RealLook } from "./real/look";
+import { Person, loadKit, readyKit, type Kit } from "./real/person";
+import { cutAt } from "./real/reach";
 import { LIMB, PoseBlender, bikeCrank, bikeWheel, chopLift, faceFor, hipHeight, kernelVisible, propFor, seatLift, type Rig } from "./pose";
 import {
   FOREARM, G, HEAD_Y, NECK_Y, SHOULDER_Y, UPPER_ARM, acquireFace, beardGeometry, beardMaterial, blankFace, faceGeometry, headGeometry, mat,
   moustacheGeometry, releaseFace, stubbleMaterial, torsoGeometry
 } from "./assets";
 import { Accessory, Hair, M, Stripe, TorsoDetails, outfitLook } from "./Look";
-import { ChestProps, Finger, ForearmProps, HandProps, LeftHandProps, RootProps, newPropNodes, nodeShown, type PropNodeKey } from "./Props";
+import { ChestProps, Finger, ForearmProps, HandProps, LeftHandProps, RootProps, newPropNodes, nodeShown, type PropNodeKey, type PropNodes } from "./Props";
 
 interface Nodes {
   root: THREE.Group | null;
@@ -83,7 +91,91 @@ function orientInRoot(obj: THREE.Object3D, root: THREE.Object3D, want: THREE.Qua
   obj.quaternion.copy(qParent.invert()).multiply(qRoot).multiply(want);
 }
 
-export function Avatar({ appearance, pose, scale = 1 }: { appearance: Appearance; pose: () => AvatarPose; scale?: number }) {
+interface PropMemory { prop: string | null; dish: string; }
+
+/** Shows the thing the twin holds and keeps it level. Used by both bodies. */
+function updateProps(
+  p: AvatarPose, r: Rig, time: number, props: PropNodes, L: PropMemory, root: THREE.Object3D | null, headTop: THREE.Object3D | null
+) {
+  // props (a held item overrides the anim's own prop; the basket waits on the ground while digging)
+  const prop = propFor(p);
+  const shown: PropNodeKey | null = prop === "basket" && p.anim === "dig" && !p.walking ? "basketGround" : prop;
+  if (shown !== L.prop) {
+    for (const [id, g] of Object.entries(props.groups)) if (g) g.visible = nodeShown(id, shown);
+    for (const d of props.drops) d.visible = shown === "can";
+    if (props.kernel) props.kernel.visible = false;
+    L.prop = shown;
+  }
+  if (!root || !prop) return;
+  const lift = Math.max(0, Math.min(1, (r.re - 1.3) / 1.0));
+  if (prop === "cup" && props.cup) {
+    orientInRoot(props.cup, root, qWant.setFromEuler(eTmp.set(-0.75 * lift, 0, 0)));
+  } else if (prop === "juice" && props.juice) {
+    orientInRoot(props.juice, root, qWant.setFromEuler(eTmp.set(-0.6 * lift, 0, 0)));
+  } else if (prop === "plate" || prop === "dish") {
+    const plate = prop === "dish" ? props.dish : props.plate;
+    if (plate) orientInRoot(plate, root, qWant.setFromEuler(eTmp.set(0.05, 0, 0)));
+    if (prop === "dish") {
+      // tell the hand which dish it holds (only when it changes)
+      const look = p.dish ?? "plate";
+      if (look !== L.dish && props.setDish) {
+        L.dish = look;
+        props.setDish(look);
+      }
+      // a drink is a glass: no fork
+      if (props.groups.fork) props.groups.fork.visible = look !== "drink";
+    }
+    // fork: tines toward the plate at rest, toward the mouth when the hand comes up
+    if (props.fork) orientInRoot(props.fork, root, qWant.setFromEuler(eTmp.set(0.9 - 2.1 * lift, 0, 0.25 - 0.25 * lift)));
+  } else if (prop === "popcorn") {
+    if (props.tub) orientInRoot(props.tub, root, qWant.setFromEuler(eTmp.set(0.12, 0, 0)));
+    if (props.kernel) props.kernel.visible = p.anim === "watch" && kernelVisible(p.animTime);
+  } else if (prop === "basket" && props.basket && shown === "basket") {
+    orientInRoot(props.basket, root, qWant.setFromEuler(eTmp.set(p.walking ? 0.07 * Math.sin(p.walkPhase) : 0, 0, 0)));
+  } else if (prop === "bike") {
+    const w = bikeWheel(p);
+    if (props.wheels[0]) props.wheels[0].rotation.x = w;
+    if (props.wheels[1]) props.wheels[1].rotation.x = w;
+    if (props.crank) props.crank.rotation.x = bikeCrank(p);
+  } else if (prop === "knife" && props.knife) {
+    // blade level over the board, tip up as the hand lifts
+    orientInRoot(props.knife, root, qWant.setFromEuler(eTmp.set(0.12 - 0.55 * chopLift(p.animTime), 0, 0)));
+  } else if (prop === "spatula" && props.spatula) {
+    orientInRoot(props.spatula, root, qWant.setFromUnitVectors(DOWN, INTO_PAN));
+  } else if (prop === "laptop" && props.laptop) {
+    orientInRoot(props.laptop, root, qWant.identity());
+  } else if (prop === "phone" && props.phone) {
+    orientInRoot(props.phone, root, qWant.setFromEuler(eTmp.set(-0.15, 0, 0.12)));
+  } else if (prop === "can" && props.can) {
+    const tilt = 0.55 + 0.2 * Math.sin(time * 1.6);
+    orientInRoot(props.can, root, qWant.setFromEuler(eTmp.set(tilt, 0, 0)));
+    root.worldToLocal(props.can.localToWorld(vA.set(0, -0.02, 0.13)));
+    props.drops.forEach((d, i) => {
+      const ph = (time * 1.7 + i / 3) % 1;
+      d.position.set(vA.x, vA.y - ph * 0.3, vA.z + ph * 0.06);
+      d.scale.setScalar(1 - ph * 0.4);
+    });
+  } else if (prop === "broom" && props.broom) {
+    root.worldToLocal(props.broom.getWorldPosition(vA));
+    vB.set(Math.sin(r.sy) * 0.3 - 0.06, 0.03, 0.24 + Math.cos(r.sy) * 0.02).sub(vA).normalize();
+    orientInRoot(props.broom, root, qWant.setFromUnitVectors(DOWN, vB));
+  } else if (prop === "bubbles") {
+    props.bubbles.forEach((b, i) => {
+      const ph = (time * 0.55 + i / 4) % 1;
+      b.position.set(Math.sin(i * 2.3 + time * 1.3) * 0.06, ph * 0.22, 0.015 * i);
+      b.scale.setScalar(0.5 + 0.7 * Math.sin(Math.PI * ph));
+    });
+  } else if (prop === "zzz" && headTop) {
+    root.worldToLocal(headTop.getWorldPosition(vA));
+    props.zs.forEach((z, i) => {
+      const ph = (time * 0.45 + i * 0.5) % 1;
+      z.position.set(vA.x + 0.1 + ph * 0.12, vA.y + 0.14 + ph * 0.28, vA.z);
+      z.scale.setScalar((0.07 + i * 0.03) * Math.sin(Math.PI * ph) + 0.01);
+    });
+  }
+}
+
+function ChibiAvatar({ appearance, pose, scale = 1 }: { appearance: Appearance; pose: () => AvatarPose; scale?: number }) {
   const a = appearance;
   const body = bodyShape(a);
   const head = headShape(a.faceShape);
@@ -162,83 +254,7 @@ export function Avatar({ appearance, pose, scale = 1 }: { appearance: Appearance
       n.skirt.rotation.x = -0.8 * sit;
     }
 
-    // props (a held item overrides the anim's own prop; the basket waits on the ground while digging)
-    const prop = propFor(p);
-    const shown: PropNodeKey | null = prop === "basket" && p.anim === "dig" && !p.walking ? "basketGround" : prop;
-    if (shown !== L.prop) {
-      for (const [id, g] of Object.entries(props.groups)) if (g) g.visible = nodeShown(id, shown);
-      for (const d of props.drops) d.visible = shown === "can";
-      if (props.kernel) props.kernel.visible = false;
-      L.prop = shown;
-    }
-    const root = n.root;
-    if (!root || !prop) return;
-    const lift = Math.max(0, Math.min(1, (r.re - 1.3) / 1.0));
-    if (prop === "cup" && props.cup) {
-      orientInRoot(props.cup, root, qWant.setFromEuler(eTmp.set(-0.75 * lift, 0, 0)));
-    } else if (prop === "juice" && props.juice) {
-      orientInRoot(props.juice, root, qWant.setFromEuler(eTmp.set(-0.6 * lift, 0, 0)));
-    } else if (prop === "plate" || prop === "dish") {
-      const plate = prop === "dish" ? props.dish : props.plate;
-      if (plate) orientInRoot(plate, root, qWant.setFromEuler(eTmp.set(0.05, 0, 0)));
-      if (prop === "dish") {
-        // tell the hand which dish it holds (only when it changes)
-        const look = p.dish ?? "plate";
-        if (look !== L.dish && props.setDish) {
-          L.dish = look;
-          props.setDish(look);
-        }
-        // a drink is a glass: no fork
-        if (props.groups.fork) props.groups.fork.visible = look !== "drink";
-      }
-      // fork: tines toward the plate at rest, toward the mouth when the hand comes up
-      if (props.fork) orientInRoot(props.fork, root, qWant.setFromEuler(eTmp.set(0.9 - 2.1 * lift, 0, 0.25 - 0.25 * lift)));
-    } else if (prop === "popcorn") {
-      if (props.tub) orientInRoot(props.tub, root, qWant.setFromEuler(eTmp.set(0.12, 0, 0)));
-      if (props.kernel) props.kernel.visible = p.anim === "watch" && kernelVisible(p.animTime);
-    } else if (prop === "basket" && props.basket && shown === "basket") {
-      orientInRoot(props.basket, root, qWant.setFromEuler(eTmp.set(p.walking ? 0.07 * Math.sin(p.walkPhase) : 0, 0, 0)));
-    } else if (prop === "bike") {
-      const w = bikeWheel(p);
-      if (props.wheels[0]) props.wheels[0].rotation.x = w;
-      if (props.wheels[1]) props.wheels[1].rotation.x = w;
-      if (props.crank) props.crank.rotation.x = bikeCrank(p);
-    } else if (prop === "knife" && props.knife) {
-      // blade level over the board, tip up as the hand lifts
-      orientInRoot(props.knife, root, qWant.setFromEuler(eTmp.set(0.12 - 0.55 * chopLift(p.animTime), 0, 0)));
-    } else if (prop === "spatula" && props.spatula) {
-      orientInRoot(props.spatula, root, qWant.setFromUnitVectors(DOWN, INTO_PAN));
-    } else if (prop === "laptop" && props.laptop) {
-      orientInRoot(props.laptop, root, qWant.identity());
-    } else if (prop === "phone" && props.phone) {
-      orientInRoot(props.phone, root, qWant.setFromEuler(eTmp.set(-0.15, 0, 0.12)));
-    } else if (prop === "can" && props.can) {
-      const tilt = 0.55 + 0.2 * Math.sin(time * 1.6);
-      orientInRoot(props.can, root, qWant.setFromEuler(eTmp.set(tilt, 0, 0)));
-      root.worldToLocal(props.can.localToWorld(vA.set(0, -0.02, 0.13)));
-      props.drops.forEach((d, i) => {
-        const ph = (time * 1.7 + i / 3) % 1;
-        d.position.set(vA.x, vA.y - ph * 0.3, vA.z + ph * 0.06);
-        d.scale.setScalar(1 - ph * 0.4);
-      });
-    } else if (prop === "broom" && props.broom) {
-      root.worldToLocal(props.broom.getWorldPosition(vA));
-      vB.set(Math.sin(r.sy) * 0.3 - 0.06, 0.03, 0.24 + Math.cos(r.sy) * 0.02).sub(vA).normalize();
-      orientInRoot(props.broom, root, qWant.setFromUnitVectors(DOWN, vB));
-    } else if (prop === "bubbles") {
-      props.bubbles.forEach((b, i) => {
-        const ph = (time * 0.55 + i / 4) % 1;
-        b.position.set(Math.sin(i * 2.3 + time * 1.3) * 0.06, ph * 0.22, 0.015 * i);
-        b.scale.setScalar(0.5 + 0.7 * Math.sin(Math.PI * ph));
-      });
-    } else if (prop === "zzz" && n.headTop) {
-      root.worldToLocal(n.headTop.getWorldPosition(vA));
-      props.zs.forEach((z, i) => {
-        const ph = (time * 0.45 + i * 0.5) % 1;
-        z.position.set(vA.x + 0.1 + ph * 0.12, vA.y + 0.14 + ph * 0.28, vA.z);
-        z.scale.setScalar((0.07 + i * 0.03) * Math.sin(Math.PI * ph) + 0.01);
-      });
-    }
+    updateProps(p, r, time, props, L, n.root, n.headTop);
   });
 
   const registerTail = (i: number, g: THREE.Group | null) => {
@@ -324,4 +340,94 @@ export function Avatar({ appearance, pose, scale = 1 }: { appearance: Appearance
       <RootProps n={props} />
     </group>
   );
+}
+
+/**
+ * The 3D parts for a look. While a new piece is loading, the last complete look stays on screen;
+ * "failed" when the models are not there, null before the first one has arrived.
+ */
+function useParts(look: RealLook): { kit: Kit; look: RealLook } | null | "failed" {
+  const [, arrived] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const shown = useRef<{ kit: Kit; look: RealLook } | null>(null);
+  const ready = readyKit(modelsFor(look));
+  if (ready && shown.current?.look !== look) shown.current = { kit: ready, look };
+  useEffect(() => {
+    const who = modelsFor(look);
+    if (readyKit(who)) return;
+    let live = true;
+    loadKit(who).then(
+      () => { if (live) arrived((n) => n + 1); },
+      (e) => { console.error("[avatar] a realistic model did not load", e); if (live) setFailed(true); }
+    );
+    return () => { live = false; };
+  }, [look]);
+  return shown.current ?? (failed ? "failed" : null);
+}
+
+/** The accessories were made for the big chibi head: size and place on a real one. */
+function accessoryFit(kind: string, hair: string): { scale: number; position: [number, number, number] } {
+  if (kind.endsWith("glasses")) return { scale: 0.285, position: [0, 0.006, 0.024] };
+  if (kind === "cap" || kind === "beanie") {
+    const long = hair === "long" || hair === "bob" || hair === "pigtails";
+    return { scale: long ? 0.35 : 0.3, position: [0, long ? 0.022 : 0.016, long ? -0.004 : 0] };
+  }
+  if (kind === "headphones") return { scale: 0.275, position: [0, 0.004, 0] };
+  if (kind === "flower") return { scale: 0.27, position: [0.006, 0, 0.004] };
+  return { scale: 0.31, position: [0, 0.008, 0] };
+}
+
+/** The realistic villager: same pose, props and accessories as the chibi one, on a real body. */
+function RealAvatar({ kit, look, appearance: a, pose, scale = 1 }: { kit: Kit; look: RealLook; appearance: Appearance; pose: () => AvatarPose; scale?: number }) {
+  const person = useMemo(() => new Person(kit, look), [kit, look]);
+  useEffect(() => () => person.dispose(), [person]);
+  const props = useMemo(newPropNodes, [person]);
+  const root = useRef<THREE.Group>(null);
+  const memory = useMemo<PropMemory>(() => ({ prop: "?", dish: "" }), [person]);
+  const size = bodyShape(a).scale;
+  const m = person.mounts;
+
+  useFrame((state, delta) => {
+    const p = pose();
+    person.size = scale * size;
+    person.update(p, Math.min(delta, 0.1));
+    const r = person.rig;
+    if (!r) return;
+    if (root.current) root.current.position.y = seatLift(r, p.anim, scale, size);
+    updateProps(p, r, state.clock.elapsedTime, props, memory, root.current, m.headTop);
+    if (p.anim === "chop" && props.knife && root.current) orientInRoot(props.knife, root.current, qWant.setFromEuler(eTmp.set(cutAt(p.animTime).pitch, 0, 0)));
+  });
+
+  return (
+    <group ref={root} scale={scale * size}>
+      <CuttingFood pose={pose} size={scale * size} />
+      <primitive object={person.group} />
+      <primitive object={m.handR}>
+        <HandProps n={props} />
+      </primitive>
+      <primitive object={m.handL}>
+        <LeftHandProps n={props} />
+      </primitive>
+      <primitive object={m.elbowL}>
+        <ForearmProps n={props} />
+      </primitive>
+      <primitive object={m.chest}>
+        <ChestProps n={props} />
+      </primitive>
+      <primitive object={m.head}>
+        {/* the accessories were made for the big chibi head */}
+        <group {...accessoryFit(a.accessory, a.hair)}>
+          <Accessory kind={a.accessory} hair={a.hair} outfitColor={colorHex(OUTFIT_COLORS, a.outfitColor)} />
+        </group>
+      </primitive>
+      <RootProps n={props} bikeScale={BIKE_BIG} />
+    </group>
+  );
+}
+
+export function Avatar(props: { appearance: Appearance; pose: () => AvatarPose; scale?: number }) {
+  const look = useMemo(() => realLook(props.appearance), [props.appearance]);
+  const parts = useParts(look);
+  if (parts === "failed") return <ChibiAvatar {...props} />;
+  return parts ? <RealAvatar {...parts} {...props} /> : null;
 }

@@ -37,7 +37,7 @@ describe("avatar builder tabs", () => {
     const keys = (id: string) => tabById(id as never).fields.map((f) => f.key);
     expect(keys("body")).toEqual(["skin", "build", "height"]);
     expect(keys("face")).toEqual([
-      "faceShape", "face", "eyeShape", "eyeColor", "brows", "lashes", "nose", "mouth", "lipColor", "blush", "facialHair"
+      "head", "faceShape", "face", "eyeShape", "eyeColor", "brows", "lashes", "nose", "mouth", "lipColor", "blush", "facialHair"
     ]);
     expect(keys("hair")).toEqual(["hair", "hairColor"]);
     expect(keys("style")).toEqual(["outfit", "outfitColor", "accessory"]);

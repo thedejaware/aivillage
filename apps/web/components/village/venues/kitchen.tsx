@@ -25,7 +25,7 @@ import { DISH_BASE_TOP, DishModel, PanBase, PlateBase } from "../dishes";
 import { StringLights, VenuePad } from "./common";
 import { onScreen, type PlacesSim } from "./visibility";
 import {
-  BOARD_Z, BURNER_Z, KITCHEN_FLOOR, KITCHEN_PERGOLA, KITCHEN_TOP, TABLE_TOP, copySlots, kitchenProp, steamPuff
+  BOARD_SIZE, BOARD_Z, BURNER_Z, GRATE, KITCHEN_FLOOR, KITCHEN_PERGOLA, KITCHEN_TOP, PAN_HANDLE, TABLE_TOP, copySlots, kitchenProp, steamPuff
 } from "./placeProps";
 
 const ZONE = "kitchen";
@@ -34,10 +34,10 @@ const CABINET = "#fbf7f0";
 const DOOR = "#a8d5c2";
 const STEEL = "#dfe6ef";
 const WOOD = P.wood;
-/** Grate height on top of the range: pans stand on it. */
-const GRATE = 0.006;
-/** Pans turn their handles toward the cook (+z), a little to the right. */
-const PAN_YAW = -Math.PI / 2 + 0.5;
+/** Pans turn their handles to the cook's left hand (the cook looks along −z, so that is −x). */
+const PAN_YAW = -Math.PI + Math.atan2(PAN_HANDLE.near, PAN_HANDLE.left);
+/** The ingredients that wait next to the board (the cook looks along −z: −x is the left hand). */
+const RAW_X = -0.27;
 const accent = () => ZONE_ACCENT[ZONE] ?? P.accent;
 
 // ---------------- static parts ----------------
@@ -73,12 +73,10 @@ function Island() {
           <Box size={[0.08, 0.012, 0.012]} p={[0, top - 0.09, 0.008]} m={solid(FRAME, 0.4)} cast={false} />
         </group>
       ))}
-      {/* boards (the live dish sits on them) and knives */}
+      {/* boards; the cook brings knife and food, the rest of the dish waits at the cook's left */}
       {KITCHEN.stations.map((x) => (
         <group key={`b${x}`} position={[x - I.x, top, BOARD_Z - I.z]}>
-          <RBox size={[0.2, 0.012, 0.13]} radius={0.004} p={[0, 0.006, 0]} m={solid("#d9b48a", 0.8)} cast={false} />
-          <Box size={[0.075, 0.003, 0.014]} p={[0.135, 0.002, 0.02]} r={[0, 0.25, 0]} m={solid(STEEL, 0.3)} cast={false} />
-          <RBox size={[0.04, 0.01, 0.016]} radius={0.004} p={[0.135 - 0.05, 0.005, 0.033]} r={[0, 0.25, 0]} m={solid(FRAME, 0.6)} cast={false} />
+          <RBox size={[BOARD_SIZE.w, 0.012, BOARD_SIZE.d]} radius={0.004} p={[0, 0.006, 0]} m={solid("#d9b48a", 0.8)} cast={false} />
         </group>
       ))}
       {/* between the stations: a fruit bowl, a herb pot, oil and a bowl of tomatoes */}
@@ -365,8 +363,24 @@ const PUFFS = 3;
 const STOVES = KITCHEN.stations.length;
 
 /** One shared material per puff phase (all pans steam in step), so a puff can fade without its own material. */
-function steamMaterials(): THREE.MeshBasicMaterial[] {
-  return Array.from({ length: PUFFS }, () => new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0, depthWrite: false }));
+function steamMaterials(): THREE.SpriteMaterial[] {
+  return Array.from({ length: PUFFS }, (_, k) => new THREE.SpriteMaterial({ map: steamCloud(), color: "#ffffff", transparent: true, opacity: 0, depthWrite: false, rotation: k * 2.1 }));
+}
+
+let cloud: THREE.DataTexture | null = null;
+/** A soft round cloud: white in the middle, nothing at the edge. */
+function steamCloud(): THREE.DataTexture {
+  if (cloud) return cloud;
+  const n = 64, px = new Uint8Array(n * n * 4).fill(255);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const u = (x + 0.5) / n * 2 - 1, v = (y + 0.5) / n * 2 - 1, a = Math.atan2(v, u);
+    const d = Math.hypot(u, v) * (1 + 0.12 * Math.sin(a * 3) + 0.08 * Math.sin(a * 5 + 1));
+    px[(y * n + x) * 4 + 3] = 235 * Math.max(0, 1 - d) ** 1.6;
+  }
+  cloud = new THREE.DataTexture(px, n, n);
+  cloud.magFilter = cloud.minFilter = THREE.LinearFilter;
+  cloud.needsUpdate = true;
+  return cloud;
 }
 
 /** Food on the boards and in the pans, flames and steam: follows `sim.kitchenState()` while on screen. */
@@ -377,7 +391,8 @@ export function KitchenLive({ sim }: { sim?: PlacesSim | null }) {
   const stoves = useRef<(DishLook | null)[]>(Array.from({ length: STOVES }, () => null));
   const [, setVersion] = useState(0);
   const lastPoll = useRef(-1);
-  const puffs = useRef<(THREE.Mesh | null)[]>([]);
+  const puffs = useRef<(THREE.Sprite | null)[]>([]);
+  const food = useRef<(THREE.Group | null)[]>([]);
   const mats = useMemo(steamMaterials, []);
   const flameGeo = cachedGeo("kitchen:flame", () => new THREE.TorusGeometry(0.078, 0.008, 5, 20).rotateX(Math.PI / 2)) // peeks out round the pan;
 
@@ -394,12 +409,15 @@ export function KitchenLive({ sim }: { sim?: PlacesSim | null }) {
     if (!stoves.current.some(Boolean)) return;
     for (let k = 0; k < PUFFS; k++) mats[k].opacity = steamPuff(t, k, PUFFS).o;
     for (let i = 0; i < STOVES; i++) {
+      // the spoon moves the food round
+      const f = food.current[i];
+      if (f) f.rotation.y = -t * 0.9 + 0.35 * Math.sin(t * 3.7);
       for (let k = 0; k < PUFFS; k++) {
         const m = puffs.current[i * PUFFS + k];
         if (!m) continue;
         const p = steamPuff(t + i * 0.37, k, PUFFS);
         m.position.set(p.dx, p.y, 0);
-        m.scale.setScalar(p.s);
+        m.scale.setScalar(p.s * 3.4);
       }
     }
   });
@@ -409,22 +427,19 @@ export function KitchenLive({ sim }: { sim?: PlacesSim | null }) {
   return (
     <group position={[c.x, 0, c.z]}>
       {counters.current.map((look, i) => look && (
-        <group key={`c${i}`} position={[KITCHEN.stations[i], top + DISH_BASE_TOP.raw, BOARD_Z]}>
-          <DishModel look={look} stage="raw" bare />
+        <group key={`c${i}`} position={[KITCHEN.stations[i] + RAW_X, top, BOARD_Z - 0.02]}>
+          <DishModel look={look} stage="raw" />
         </group>
       ))}
       {stoves.current.map((look, i) => look && (
         <group key={`s${i}`} position={[KITCHEN.stations[i], 0, BURNER_Z]}>
           <mesh geometry={flameGeo} position={[0, top + 0.004, 0]} material={glow("#ff7a3d", 1.4, 2.6)} />
-          <group position={[0, panFloor, 0]}>
+          <group ref={(g) => { food.current[i] = g; }} position={[0, panFloor, 0]}>
             <DishModel look={look} stage="pan" bare />
           </group>
           <group position={[0, panFloor + 0.03, 0]}>
             {Array.from({ length: PUFFS }, (_, k) => (
-              <mesh
-                key={k} ref={(m) => { puffs.current[i * PUFFS + k] = m; }}
-                geometry={unit.ballLow()} material={mats[k]} scale={0.001} renderOrder={2}
-              />
+              <sprite key={k} ref={(m) => { puffs.current[i * PUFFS + k] = m; }} material={mats[k]} scale={0.001} renderOrder={2} />
             ))}
           </group>
         </group>

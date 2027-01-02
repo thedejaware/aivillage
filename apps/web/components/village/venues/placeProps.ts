@@ -13,11 +13,16 @@ import { rng } from "../scenery";
 export const KITCHEN_FLOOR = { x: 0, z: -1.22, w: 3.9, d: 1.96, r: 0.45 };
 /** Slatted pergola over the cooking area: four posts at its corners, roof at `y`. */
 export const KITCHEN_PERGOLA = { x0: -1.5, x1: 1.5, z0: -2.0, z1: -0.35, y: 1.45 };
-/** Worktop height of the island and the range (above the pad). */
-export const KITCHEN_TOP = 0.34;
+/** Worktop height of the island and the range (above the pad): 89 cm for a realistic twin. */
+export const KITCHEN_TOP = 0.55;
 /** Where a board sits on the island (z) and a pan on its burner (z), relative. */
-export const BOARD_Z = -0.76;
+export const BOARD_Z = -0.75;
 export const BURNER_Z = -1.7;
+/** Cutting board, and the grate a pan stands on. */
+export const BOARD_SIZE = { w: 0.3, d: 0.18 };
+export const GRATE = 0.006;
+/** Where a cook holds the pan: distance from its middle, and the way the handle points (to the cook's left, and nearer). */
+export const PAN_HANDLE = { r: 0.15, left: 0.81, near: 0.586 };
 /** Long-table top height (above the pad). */
 export const TABLE_TOP = 0.34;
 

@@ -538,6 +538,10 @@ function AccessoryIcon({ id, c }: { id: string; c: Colors }) {
 export function FeatureIcon({ field, id, look }: { field: keyof Appearance; id: string; look: Appearance }) {
   const c = colorsOf(look);
   switch (field) {
+    case "head":
+      // a photo of the real head; the alt text stays empty because the tile has its own label
+      // eslint-disable-next-line @next/next/no-img-element
+      return <img src={`/characters/heads/${id}.jpg`} alt="" width={56} height={56} style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 10 }} />;
     case "faceShape": return <FaceShapeIcon id={id} c={c} />;
     case "face": return <ExpressionIcon id={id} c={c} />;
     case "eyeShape": return <EyeShapeIcon id={id} c={c} />;

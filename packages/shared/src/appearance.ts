@@ -94,6 +94,16 @@ export const OUTFIT_COLORS: ColorOption[] = [
 
 // ---- face & body features (Bitmoji-style: gender picks the starting look, each one is its own choice) ----
 
+/** The six real heads (3D models): any of them fits on any body. */
+export const HEADS: Option[] = [
+  { id: "w1", label: "Face 1" },
+  { id: "w2", label: "Face 2" },
+  { id: "w3", label: "Face 3" },
+  { id: "w4", label: "Face 4" },
+  { id: "m1", label: "Face 5" },
+  { id: "m2", label: "Face 6" }
+];
+
 export const FACE_SHAPES: Option[] = [
   { id: "round", label: "Round" },
   { id: "oval", label: "Oval" },
@@ -201,6 +211,8 @@ export interface Appearance {
   outfit: string;
   outfitColor: string;
   // face & body features
+  /** which real head (HEADS) */
+  head: string;
   faceShape: string;
   eyeShape: string;
   eyeColor: string;
@@ -217,22 +229,22 @@ export interface Appearance {
 
 /** The face & body features a gender switch resets (hair, skin and clothes stay). */
 export const FEATURE_KEYS = [
-  "faceShape", "eyeShape", "eyeColor", "brows", "lashes", "nose", "mouth", "lipColor", "blush", "facialHair", "build", "height"
+  "head", "faceShape", "eyeShape", "eyeColor", "brows", "lashes", "nose", "mouth", "lipColor", "blush", "facialHair", "build", "height"
 ] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
 /** Each gender's starting face & body — the player can change every one of them. */
 export const GENDER_PRESETS: Record<string, Pick<Appearance, FeatureKey>> = {
   female: {
-    faceShape: "heart", eyeShape: "almond", eyeColor: "brown", brows: "arched", lashes: "long", nose: "small",
+    head: "w1", faceShape: "heart", eyeShape: "almond", eyeColor: "brown", brows: "arched", lashes: "long", nose: "small",
     mouth: "full", lipColor: "rose", blush: "soft", facialHair: "none", build: "curvy", height: "medium"
   },
   male: {
-    faceShape: "square", eyeShape: "narrow", eyeColor: "brown", brows: "thick", lashes: "none", nose: "straight",
+    head: "m1", faceShape: "square", eyeShape: "narrow", eyeColor: "brown", brows: "thick", lashes: "none", nose: "straight",
     mouth: "wide", lipColor: "natural", blush: "none", facialHair: "stubble", build: "broad", height: "tall"
   },
   nonbinary: {
-    faceShape: "oval", eyeShape: "round", eyeColor: "hazel", brows: "natural", lashes: "natural", nose: "button",
+    head: "w2", faceShape: "oval", eyeShape: "round", eyeColor: "hazel", brows: "natural", lashes: "natural", nose: "button",
     mouth: "natural", lipColor: "nude", blush: "none", facialHair: "none", build: "slim", height: "medium"
   }
 };
@@ -264,6 +276,7 @@ const CATEGORIES: { key: keyof Appearance; options: Option[] }[] = [
   { key: "accessory", options: ACCESSORIES },
   { key: "outfit", options: OUTFITS },
   { key: "outfitColor", options: OUTFIT_COLORS },
+  { key: "head", options: HEADS },
   { key: "faceShape", options: FACE_SHAPES },
   { key: "eyeShape", options: EYE_SHAPES },
   { key: "eyeColor", options: EYE_COLORS },
@@ -315,6 +328,7 @@ export function randomAppearance(random: () => number = Math.random): Appearance
     accessory,
     outfit: pick(OUTFITS),
     outfitColor: pick(OUTFIT_COLORS),
+    head: pick(isMale ? HEADS.slice(4) : isFemale ? HEADS.slice(0, 4) : HEADS),
     faceShape: pick(FACE_SHAPES),
     eyeShape: pick(EYE_SHAPES),
     eyeColor: pick(EYE_COLORS),

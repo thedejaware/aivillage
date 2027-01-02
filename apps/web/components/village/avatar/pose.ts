@@ -195,9 +195,9 @@ function sitLegs(t: number, r: Rig) {
 }
 
 const ANIMS: Record<BodyAnim, AnimFn> = {
-  idle(t, s, r) {
+  idle(t, s, r, p) {
     breathe(t, r);
-    lookAround(t, s, r);
+    if (!p.calm) lookAround(t, s, r);
     r.bz += 0.018 * osc(t, 0.11, s);
   },
   talk(t, _s, r) {

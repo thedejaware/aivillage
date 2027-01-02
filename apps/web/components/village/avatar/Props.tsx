@@ -127,10 +127,17 @@ export function HandProps({ n }: { n: PropNodes }) {
       <group ref={reg(n, "knife")} position={[0.0, -0.04, 0.015]}>
         <group ref={(g) => { n.knife = g; }}>
           <M g={geo("knifeHandle", () => place(capsule(0.009, 0.045), [0, 0, 0.0], [Math.PI / 2, 0, 0]))} m={mat("#3b2a20", { rough: 0.6 })} shadow={false} />
-          <M g={geo("knifeBlade", () => merge([
-            place(new THREE.BoxGeometry(0.004, 0.026, 0.085), [0, -0.004, 0.068]),
-            place(new THREE.BoxGeometry(0.004, 0.012, 0.02), [0, -0.012, 0.118], [0.5, 0, 0])
-          ]))} m={mat("#d9dee5", { rough: 0.25, metal: 0.7 })} shadow={false} />
+          <M g={geo("knifeBlade", () => {
+            // a cook's knife seen from the side: straight back, belly curving up to the point (z forward, y up)
+            const k = new THREE.Shape();
+            k.moveTo(0.026, 0.008);
+            k.lineTo(0.1, 0.007);
+            k.quadraticCurveTo(0.132, 0.003, 0.15, -0.013);
+            k.quadraticCurveTo(0.132, -0.022, 0.108, -0.022);
+            k.lineTo(0.03, -0.022);
+            k.closePath();
+            return new THREE.ExtrudeGeometry(k, { depth: 0.0026, bevelEnabled: false }).translate(0, 0, -0.0013).rotateY(-Math.PI / 2);
+          })} m={mat("#e3e7ec", { rough: 0.25, metal: 0.25 })} shadow={false} />
         </group>
       </group>
       {/* wooden spoon: hangs from the fist, Avatar points it down into the pan */}
@@ -371,10 +378,12 @@ export function ChestProps({ n }: { n: PropNodes }) {
 }
 
 /** Things in the avatar's root frame (bike, basket on the ground, water drops, sleep z's). */
-export function RootProps({ n }: { n: PropNodes }) {
+export function RootProps({ n, bikeScale = 1 }: { n: PropNodes; bikeScale?: number }) {
   return (
     <>
-      <Bike n={n} />
+      <group scale={bikeScale}>
+        <Bike n={n} />
+      </group>
       {/* on the ground at the right side while digging (handle top 0.15 above the floor) */}
       <group ref={reg(n, "basketGround")} position={[-0.3, 0.15, 0.14]} rotation={[0, 0.5, 0]}>
         <Basket />

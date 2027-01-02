@@ -85,3 +85,14 @@ describe("avatar pose", () => {
     expect(propFor(pose("idle"))).toBeNull();
   });
 });
+
+describe("calm pose (the look editor)", () => {
+  it("keeps the head to the front, but still breathes", () => {
+    const at = (t: number) => samplePose({ ...pose("idle", t), calm: true }, 0.4, restRig());
+    const times = Array.from({ length: 90 }, (_, i) => i * 0.2);
+    expect(Math.max(...times.map((t) => Math.abs(at(t).hy)))).toBeLessThan(0.01);
+    expect(new Set(times.map((t) => at(t).sx.toFixed(4))).size).toBeGreaterThan(5);
+    // in the village they do look around
+    expect(Math.max(...times.map((t) => Math.abs(samplePose(pose("idle", t), 0.4, restRig()).hy)))).toBeGreaterThan(0.3);
+  });
+});

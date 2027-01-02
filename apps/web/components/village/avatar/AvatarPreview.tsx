@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * A small turntable for the avatar builder: its own <Canvas>, soft studio
- * light, a round pedestal, slow auto-rotate that the user can drag. Renders
+ * A small stand for the avatar builder: its own <Canvas>, soft studio
+ * light, a round pedestal; it turns only when the user drags it. Renders
  * on demand at ~30 fps to keep laptops cool.
  */
 import { useEffect, useMemo, useRef } from "react";
@@ -12,7 +12,9 @@ import type { Appearance, BodyAnim } from "@aivillage/shared";
 import { Avatar } from "./Avatar";
 import type { AvatarPose } from "./types";
 import { geo, mat } from "./assets";
-import { headCenterY } from "./features";
+import { bodyShape } from "./features";
+import { FACE_Y } from "./real/fit";
+import { realLook } from "./real/look";
 import * as THREE from "three";
 
 const FPS = 30;
@@ -23,7 +25,7 @@ export type PreviewFocus = "body" | "face";
 const FOCUS = {
   body: { y: 0.55, dist: 3.3, polar: 1.47 },
   // whole head incl. chin/beard and tall hair (afro, bun) fits from 220 to 440 px tall
-  face: { y: 0.86, dist: 2.0, polar: 1.5 }
+  face: { y: 0.93, dist: 0.74, polar: 1.5 }
 } as const;
 
 const spherical = new THREE.Spherical();
@@ -32,20 +34,24 @@ const offset = new THREE.Vector3();
 /**
  * Smoothly moves the orbit camera between the full body and a close-up of the
  * head (like Bitmoji zooming in while you edit the eyes). In face mode the
- * turntable stops and the camera drifts back to the front after a drag.
+ * camera comes to the front once. Nothing turns by itself: only the user's drag does.
  */
 function FocusRig({ focus, headY }: { focus: PreviewFocus; headY: number }) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as
-    | (THREE.EventDispatcher<{ start: object; end: object }> & { target: THREE.Vector3; autoRotate: boolean; minAzimuthAngle: number; maxAzimuthAngle: number })
+    | (THREE.EventDispatcher<{ start: object; end: object }> & { target: THREE.Vector3; minAzimuthAngle: number; maxAzimuthAngle: number })
     | null;
-  const drag = useRef({ active: false, endedAt: -10 });
+  const drag = useRef({ active: false });
   const snapped = useRef(false);
+  /** the close-up still has to turn to the front (until it is there, or the user drags) */
+  const toFront = useRef(false);
+
+  useEffect(() => { toFront.current = focus === "face"; }, [focus]);
 
   useEffect(() => {
     if (!controls) return;
-    const start = () => { drag.current.active = true; };
-    const end = () => { drag.current.active = false; drag.current.endedAt = performance.now() / 1000; };
+    const start = () => { drag.current.active = true; toFront.current = false; };
+    const end = () => { drag.current.active = false; };
     controls.addEventListener("start", start);
     controls.addEventListener("end", end);
     return () => {
@@ -61,7 +67,6 @@ function FocusRig({ focus, headY }: { focus: PreviewFocus; headY: number }) {
     // first frame: jump straight to the framing (no fly-in from the origin)
     const k = snapped.current ? 1 - Math.exp(-Math.min(delta, 0.1) * 5) : 1;
     snapped.current = true;
-    controls.autoRotate = focus === "body";
     // face mode: only a small drag around the front
     controls.minAzimuthAngle = focus === "face" ? -0.9 : -Infinity;
     controls.maxAzimuthAngle = focus === "face" ? 0.9 : Infinity;
@@ -72,12 +77,12 @@ function FocusRig({ focus, headY }: { focus: PreviewFocus; headY: number }) {
     t.y += (want - t.y) * k;
     spherical.radius += (f.dist - spherical.radius) * k;
     if (focus === "face") {
-      // wrap the turntable angle into (-π, π] so the camera takes the short way to the front
+      // wrap the angle into (-π, π] so the camera takes the short way to the front
       let th = spherical.theta % (Math.PI * 2);
       if (th > Math.PI) th -= Math.PI * 2;
       if (th < -Math.PI) th += Math.PI * 2;
-      const idle = !drag.current.active && performance.now() / 1000 - drag.current.endedAt > 1.4;
-      spherical.theta = idle ? th - th * k * 0.6 : th;
+      spherical.theta = toFront.current ? th - th * k * 0.6 : th;
+      if (Math.abs(spherical.theta) < 0.01) toFront.current = false;
     }
     if (!drag.current.active) spherical.phi += (f.polar - spherical.phi) * k * 0.5;
     camera.position.copy(t).add(offset.setFromSpherical(spherical));
@@ -125,19 +130,19 @@ function Pedestal() {
   );
 }
 
-function PreviewAvatar({ appearance, anim }: { appearance: Appearance; anim: BodyAnim }) {
+function PreviewAvatar({ appearance, anim, still }: { appearance: Appearance; anim: BodyAnim; still: boolean }) {
   const now = () => performance.now() / 1000;
   const animStart = useRef(now());
   const wave = useRef({ start: -10, until: -10 });
   const first = useRef(true);
-  const out = useRef<AvatarPose>({ anim, animTime: 0, walking: false, walkPhase: 0, speed: 1 });
+  const out = useRef<AvatarPose>({ anim, animTime: 0, walking: false, walkPhase: 0, speed: 1, calm: true });
   const lookKey = useMemo(() => JSON.stringify(appearance), [appearance]);
 
   useEffect(() => {
     animStart.current = now();
   }, [anim]);
 
-  // a friendly wave whenever the look changes
+  // a friendly wave whenever the look changes (not in the close-up: the open mouth would hide the chosen expression)
   useEffect(() => {
     if (first.current) {
       first.current = false;
@@ -150,7 +155,7 @@ function PreviewAvatar({ appearance, anim }: { appearance: Appearance; anim: Bod
     () => () => {
       const t = now();
       const p = out.current;
-      if (anim === "idle" && t < wave.current.until) {
+      if (!still && anim === "idle" && t < wave.current.until) {
         p.anim = "wave";
         p.animTime = t - wave.current.start;
       } else {
@@ -159,7 +164,7 @@ function PreviewAvatar({ appearance, anim }: { appearance: Appearance; anim: Bod
       }
       return p;
     },
-    [anim]
+    [anim, still]
   );
 
   return <Avatar appearance={appearance} pose={pose} />;
@@ -200,14 +205,12 @@ export default function AvatarPreview({
         />
         <directionalLight position={[-2, 1.4, -1.5]} intensity={0.55} color="#dce8ff" />
         <Pedestal />
-        <PreviewAvatar appearance={appearance} anim={anim} />
-        <FocusRig focus={focus} headY={headCenterY(appearance) + 0.05} />
+        <PreviewAvatar appearance={appearance} anim={anim} still={focus === "face"} />
+        <FocusRig focus={focus} headY={FACE_Y[realLook(appearance).body] * bodyShape(appearance).scale + 0.012} />
         <OrbitControls
           makeDefault
           enableZoom={false}
           enablePan={false}
-          autoRotate
-          autoRotateSpeed={focus === "face" ? 0 : 1.1}
           minPolarAngle={0.9}
           maxPolarAngle={1.75}
         />

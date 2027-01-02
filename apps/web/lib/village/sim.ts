@@ -419,7 +419,7 @@ function heldItem(tw: SimTwin): { item: ActionItem | null; dish: DishLook | null
   if (t?.kitchen) {
     const k = t.kitchen;
     const plate = k.step === "carry" || (k.step === "eat" && t.phase === "kitchen");
-    return plate ? { item: "dish", dish: k.look } : { item: null, dish: null };
+    return { item: plate ? "dish" : null, dish: k.look };
   }
   const doing = t !== null && t.phase !== "wait" && t.phase !== "go" && t.phase !== "queue";
   const item: ActionItem | null = doing ? t.action.item ?? null : tw.perform ? tw.order?.action?.item ?? null : null;

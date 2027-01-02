@@ -201,7 +201,7 @@ export const KITCHEN = {
   stations: [-1.1, -0.4, 0.4, 1.1],
   island: { x: 0, z: -0.85, w: 2.9, d: 0.4 },
   range: { x: 0, z: -1.8, w: 2.7, d: 0.4 },
-  prepZ: -0.45,
+  prepZ: -0.5,
   stoveZ: -1.42,
   table: { x: 1.2, z: 0.9, w: 0.5, d: 1.7 },
   seatsZ: [0.3, 0.7, 1.1, 1.5],
@@ -266,7 +266,7 @@ function buildSpots(): SpotDef[] {
 /** Track oval (world): centre, radii; t = 0 is the station on the west side. */
 export const COASTER = { cx: 9.95, cz: 0.3, rx: 1.4, rz: 3.0, base: 0.35 };
 /** One ride, in seconds. */
-export const COASTER_RIDE_SECONDS = 40;
+export const COASTER_RIDE_SECONDS = 32;
 /** The big drop, as track fractions [start, end] — riders throw their arms up here. */
 export const COASTER_DROP: [number, number] = [0.3, 0.42];
 /** Seats in the cart (cart-local: x = sideways, z = along the track). */

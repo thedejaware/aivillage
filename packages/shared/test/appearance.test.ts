@@ -71,12 +71,12 @@ describe("randomAppearance", () => {
 
 // ─── v4.1: Bitmoji-style features — gender sets the starting look, every feature is its own choice ───
 import {
-  FACE_SHAPES, EYE_SHAPES, EYE_COLORS, BROWS, LASHES, NOSES, MOUTHS, LIP_COLORS, BLUSH, FACIAL_HAIR, BUILDS, HEIGHTS,
+  HEADS, FACE_SHAPES, EYE_SHAPES, EYE_COLORS, BROWS, LASHES, NOSES, MOUTHS, LIP_COLORS, BLUSH, FACIAL_HAIR, BUILDS, HEIGHTS,
   GENDER_PRESETS, withGender, FEATURE_KEYS
 } from "../src/index.js";
 
 describe("face and body features", () => {
-  const lists = { FACE_SHAPES, EYE_SHAPES, EYE_COLORS, BROWS, LASHES, NOSES, MOUTHS, LIP_COLORS, BLUSH, FACIAL_HAIR, BUILDS, HEIGHTS };
+  const lists = { HEADS, FACE_SHAPES, EYE_SHAPES, EYE_COLORS, BROWS, LASHES, NOSES, MOUTHS, LIP_COLORS, BLUSH, FACIAL_HAIR, BUILDS, HEIGHTS };
 
   it("every feature offers a real choice with unique ids", () => {
     for (const [name, list] of Object.entries(lists)) {

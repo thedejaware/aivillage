@@ -21,4 +21,6 @@ export interface AvatarPose {
    * `anim` (drink, eat, talk, cheer…). Ignored by the seated anims themselves and by swim/sleep.
    */
   seated?: boolean;
+  /** Standing for a picture (the look editor): breathes, but doesn't look around. */
+  calm?: boolean;
 }
