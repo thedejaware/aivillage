@@ -34,20 +34,20 @@ export interface FaceSettings {
   brows: [number, number, number];
 }
 
-const SHAPE: Record<string, N4> = { oval: [0, 0, 0, 0], round: [0.13, -0.009, 0.02, 0.15], heart: [-0.2, 0.004, -0.1, 0.1], square: [0.14, 0.002, 0.06, 0.02], long: [-0.08, 0.02, 0.02, -0.08], soft: [0.15, -0.005, 0.03, 0.02] };
-const SKULL: Record<string, [number, number, number]> = { oval: [0, 0, 0], round: [0.07, -0.05, 0], heart: [0.03, 0.01, 0.07], square: [0.05, -0.01, 0.03], long: [-0.07, 0.07, 0], soft: [0.01, 0, -0.06] };
-const EYE: Record<string, N4> = { almond: [1, 1, 0, 0], round: [0.96, 1.34, -0.06, 0], wide: [1.26, 1.36, 0, 0], narrow: [1.06, 0.66, 0.05, 0], upturned: [1.06, 0.95, 0.32, 0], hooded: [1.03, 0.9, -0.1, 0.42] };
-const NOSE: Record<string, N4> = { straight: [1, 0, 0, 0], button: [0.86, 0.013, 0.002, -0.008], small: [0.6, 0.004, -0.01, -0.003], round: [1.5, 0.001, 0.01, -0.004], wide: [1.85, -0.001, -0.002, 0], pointed: [0.58, -0.006, 0.018, 0.008] };
-const MOUTH: Record<string, [number, number]> = { natural: [1, 1], small: [0.66, 1.05], wide: [1.32, 1], full: [1.02, 1.95], thin: [1.04, 0.4] };
-const BROW: Record<string, N4> = { natural: [0.85, 0, 0, 0.35], thin: [0.4, 0.001, 0, 0.1], arched: [0.7, 0.008, 0, 0.2], straight: [0.95, 0, 1, 0.3], thick: [1.4, 0, 0, 0.35], bushy: [1.75, 0, 0.4, 1] };
+const SHAPE: Record<string, N4> = { oval: [0, 0, 0, 0], round: [0.08, -0.005, 0.015, 0.1], heart: [-0.09, 0.002, -0.04, 0.05], square: [0.07, 0.001, 0.035, 0], long: [-0.05, 0.011, 0.01, -0.05], soft: [0.08, -0.003, 0.02, 0.02] };
+const SKULL: Record<string, [number, number, number]> = { oval: [0, 0, 0], round: [0.045, -0.03, 0], heart: [0.01, 0.005, 0.03], square: [0.02, -0.005, 0.015], long: [-0.045, 0.045, 0], soft: [0.01, 0, -0.035] };
+const EYE: Record<string, N4> = { almond: [1, 1, 0, 0], round: [0.97, 1.22, -0.04, 0], wide: [1.16, 1.22, 0, 0], narrow: [1.06, 0.78, 0.05, 0], upturned: [1.05, 0.97, 0.22, 0], hooded: [1.03, 0.94, -0.07, 0.3] };
+const NOSE: Record<string, N4> = { straight: [1, 0, 0, 0], button: [0.88, 0.008, 0.002, -0.006], small: [0.74, 0.003, -0.006, -0.002], round: [1.3, 0.001, 0.007, -0.003], wide: [1.5, -0.001, -0.001, 0], pointed: [0.7, -0.004, 0.011, 0.005] };
+const MOUTH: Record<string, [number, number]> = { natural: [1, 1], small: [0.78, 1.03], wide: [1.18, 1], full: [1.02, 1.5], thin: [1.03, 0.55] };
+const BROW: Record<string, N4> = { natural: [0.85, 0, 0, 0.35], thin: [0.5, 0.001, 0, 0.1], arched: [0.7, 0.005, 0, 0.2], straight: [0.9, 0, 1, 0.3], thick: [1.2, 0, 0, 0.35], bushy: [1.5, 0, 0.4, 0.9] };
 const LASH: Record<string, number> = { none: 0, natural: 1, long: 2 };
 const BLUSHES: Record<string, number> = { none: -1, soft: 0, rosy: 1 };
 export const BEARDS: Record<string, [kind: number, length: number]> = { none: [0, 0], stubble: [1, 0], moustache: [2, 0.006], goatee: [3, 0.008], short_beard: [4, 0.0055], full_beard: [5, 0.014] };
 interface Mood { curve: number; skew?: number; lids?: number; wink?: number; eyes?: number; blush?: number; open?: number; tongue?: number; happy?: number; brows?: [number, number, number] }
 /** resting mood: corners of the mouth, one side up, lids, bigger eyes, open mouth, tongue, brows */
 const MOOD: Record<string, Mood> = {
-  smile: { curve: 0.3 }, calm: { curve: -0.55, lids: 0.34 }, cheeky: { curve: 0.15, skew: 0.5, tongue: 1, brows: [0, 0, 0.007] }, sleepy: { curve: -0.8, lids: 0.68, open: 0.28, brows: [0.003, 0.002, 0] },
-  bright: { curve: 0.35, eyes: 0.16, open: 0.85, brows: [0.006, 0, 0] }, serious: { curve: -1.35, lids: 0.2, brows: [-0.004, -0.0065, 0] },
+  smile: { curve: 0.3 }, calm: { curve: -0.32, lids: 0.2 }, cheeky: { curve: 0.15, skew: 0.5, tongue: 1, brows: [0, 0, 0.007] }, sleepy: { curve: -0.8, lids: 0.68, open: 0.28, brows: [0.003, 0.002, 0] },
+  bright: { curve: 0.35, eyes: 0.16, open: 0.85, brows: [0.006, 0, 0] }, serious: { curve: -0.82, lids: 0.12, brows: [-0.0025, -0.0042, 0] },
   shy: { curve: -0.1, blush: 1, happy: 1, brows: [0.002, 0.004, 0] }, wink: { curve: 0.4, skew: 0.45, wink: 1, open: 0.35, brows: [0, 0, -0.004] }
 };
 /** what a movement does to the mouth (added to the resting mood) */
@@ -59,7 +59,7 @@ export function faceSettings(a: Appearance): FaceSettings {
   return {
     shape: SHAPE[a.faceShape] ?? SHAPE.oval, skull: SKULL[a.faceShape] ?? SKULL.oval, eye: [eye[0] * (1 + (big - 1) / 2), eye[1] * big, eye[2], eye[3]], nose: NOSE[a.nose] ?? NOSE.straight,
     mouth: [mw, mh, mood.curve, mood.skew ?? 0], brow: b,
-    iris: colorHex(EYE_COLORS, a.eyeColor), browColor: hair, lip: colorHex(LIP_COLORS, a.lipColor), lipAmount: a.lipColor === "natural" || !LIP_COLORS.some((l) => l.id === a.lipColor) ? 0 : 0.8,
+    iris: colorHex(EYE_COLORS, a.eyeColor), browColor: hair, lip: colorHex(LIP_COLORS, a.lipColor), lipAmount: a.lipColor === "natural" || !LIP_COLORS.some((l) => l.id === a.lipColor) ? 0 : 0.7,
     blush: (BLUSHES[a.blush] ?? 0) + (mood.blush ?? 0), lashes: LASH[a.lashes] ?? 1, beard: kind, beardLength: length, beardColor: hair, lids: mood.lids ?? 0, wink: mood.wink ?? 0,
     open: mood.open ?? 0, tongue: mood.tongue ?? 0, happy: mood.happy ?? 0, brows: mood.brows ?? [0, 0, 0]
   };
@@ -104,6 +104,14 @@ export const SPOTS: Record<Who, Spots> = {
   suit: {
     l: [-0.0335, 1.5505, 0.0157, 0.0083], r: [0.0317, 1.5505, 0.0155, 0.0083], il: [-0.032, 1.5505, 0.0087, 0], ir: [0.0288, 1.5507, 0.0087, 0], m: [-0.0001, 1.4805, 0.0335, 0.0115], lips: [0.0068, 0.0098],
     bl: [-0.0155, 1.5783, -0.0595, 1.57], br: [0.0118, 1.5783, 0.0588, 1.57], brow: [0.0055, 0.0047], head: [0, 1.43, 1.505, 0.064], lid: "#eca383", lip: "#ee8a74", skin: "#f0ae8c", stubble: false
+  },
+  film: {
+    l: [-0.0346, 1.4843, 0.0167, 0.0094], r: [0.0346, 1.4843, 0.0167, 0.0094], il: [-0.0326, 1.4849, 0.0084, 0], ir: [0.0329, 1.4849, 0.0084, 0], m: [0, 1.4189, 0.0226, 0.0125], lips: [0.0075, 0.0095],
+    bl: [-0.0134, 1.503, -0.0602, 1.5013], br: [0.0134, 1.503, 0.0602, 1.5013], brow: [0.0037, 0.005], head: [0, 1.381, 1.4462, 0.0602], lid: "#dda294", lip: "#c9635f", skin: "#dfae9c", stubble: false
+  },
+  filmman: {
+    l: [-0.0343, 1.5431, 0.0165, 0.0073], r: [0.038, 1.5431, 0.0165, 0.0073], il: [-0.0328, 1.5437, 0.008, 0], ir: [0.0361, 1.5437, 0.008, 0], m: [0.0016, 1.4693, 0.0296, 0.0125], lips: [0.0063, 0.0088],
+    bl: [-0.0099, 1.5615, -0.0635, 1.555], br: [0.0128, 1.5615, 0.0672, 1.555], brow: [0.0051, 0.0061], head: [0.0016, 1.417, 1.4995, 0.0657], lid: "#a27a6f", lip: "#92615a", skin: "#c09585", stubble: false
   }
 };
 
@@ -158,8 +166,6 @@ vec3 mouthOpen(vec3 c, vec3 tn) { float o = uFace.z; if (o < .02) return c; floa
   float lip = .0042 * sqrt(a); if (d > dep && d < dep + lip) return mix(c, mix(uLip * mix(vec3(1.), tn, .6), fLip.rgb * 0. + fLipC, fLip.w), smoothstep(dep + lip, dep + lip * .6, d)); if (d < 0. || d > dep) return c;
   vec3 m = vec3(.07, .012, .014); m = mix(m, vec3(.5, .1, .09), smoothstep(.5, .75, d / max(dep, 1e-4)) * step(.3, o)); if (d < min(.0052, dep * .42)) m = vec3(.82, .8, .76); return m; }
 vec3 tongueAt(vec3 c) { if (fBrow2.w < .5) return c; vec2 q = vec2(vB.x - uM.x - uM.z * .22, vB.y - uM.y - .001); float w = .0115, l = .0165; if (q.y > .0015) return c; float d = length(vec2(q.x / w, min(0., q.y + l - w) / w)); float e = 1. - smoothstep(.93, 1.02, d); vec3 k = vec3(.72, .16, .17) * (1. - .28 * smoothstep(.0016, .0, abs(q.x)) * smoothstep(-l, -.004, q.y)) * (.75 + .25 * smoothstep(0., -.006, q.y)); k *= 1. - .35 * smoothstep(.78, .98, d); return mix(c, k, e); }
-vec3 irisAt(vec3 c, vec4 i, vec4 e) { vec2 q = vB.xy - i.xy; float d = length(q) / i.z; if (d > 1.12) return c; float u = (vB.x - e.x) / e.z, open = smoothstep(1.06, .9, (vB.y - e.y) / (e.w * sqrt(max(.02, 1. - u * u)))); float keep = smoothstep(.2, .42, luma(c));
-  float ray = .85 + .3 * noise3(vec3(atan(q.y, q.x) * 9., d * 2., 1.)); vec3 k = mix(vec3(luma(fIris)), fIris, .78) * (.68 + 1.1 * smoothstep(.5, -.9, q.y / i.z)) * ray; k = mix(k, fIris * .22, smoothstep(.78, 1., d)); k = mix(k, vec3(.004), 1. - smoothstep(.44, .54, d)); return mix(c, k, (1. - smoothstep(.94, 1.08, d)) * open * (1. - keep)); }
 float browShift(vec4 b, float v) { return fBrow2.x + fBrow2.y * pow(1. - v, 1.5) - fBrow2.y * .5 * v + (b.z > b.x ? fBrow2.z : 0.); }
 float browY(vec4 b, float u, float arch) { return mix(b.y, b.w, u) + arch * 4. * u * (1. - u); }
 vec3 browAt(vec3 c, vec4 b, vec3 tn) { float u = (vB.x - b.x) / (b.z - b.x); if (u < -.25 || u > 1.25) return c;
@@ -172,15 +178,6 @@ vec3 lashAt(vec3 c, vec4 e, float side, vec3 tn) { float u = (vB.x - e.x) / e.z 
   float k = 1. - smoothstep(.1, .2, abs(y - s * 1.06) * (1. - .3 * u)); k *= step(abs(u), 1.); for (int i = 0; i < 3; i++) { float f = float(i), x0 = .62 + f * .17, y0 = sqrt(max(0., 1. - x0 * x0)) * 1.05; vec2 q = vec2(u - x0, (y - y0) * .62), d = normalize(vec2(.55 + f * .2, .62 - f * .1)); float al = dot(q, d), len = .42; if (al > -.03 && al < len) k = max(k, 1. - smoothstep(.02, .07 * (1. - al / len) + .025, abs(q.x * d.y - q.y * d.x))); } return mix(c, vec3(.012, .008, .007), k); }
 /** 1 where no eyes and brows are: dark colour there is hair */
 float outsideFace() { float top = max(fBL.y, fBR.y) + fBrow0.y; return max(smoothstep(.002, .008, max(vB.x - uER.x - uER.z, uEL.x - uEL.z - vB.x)), smoothstep(.006, .012, vB.y - top)) * step(uM.y + .01, vB.y); }
-vec3 paintFace(vec3 c, vec3 tn) { float kind = fPaint.z, a = abs(vB.x - fHead.x), line = mouthLine(vB.x), t = (vB.x - uM.x) / uM.z; vec3 skin = fSkin * tn;
-  if (fPaint.w > .5 && kind != 1.) { float topY = mix(fHead.z - .0125, fHead.z + .004, smoothstep(.03, .058, a)), on = smoothstep(topY + .002, topY - .002, vB.y) * smoothstep(fHead.y - .03, fHead.y - .015, vB.y), lips = (1. - smoothstep(1., 1.12, abs(t))) * smoothstep(-.0075, -.0055, vB.y - line) * (1. - smoothstep(.0018, .0035, vB.y - line)); c = mix(c, skin * (1. - .05 * smoothstep(.03, .07, a)), on * (1. - lips)); }
-  if (vB.z > uFace.w) {
-    vec2 k1 = (vB.xy - vec2(uEL.x - .006, uEL.y - .032)) / vec2(.021, .015), k2 = (vB.xy - vec2(uER.x + .006, uER.y - .032)) / vec2(.021, .015); float ch = exp(-dot(k1, k1)) + exp(-dot(k2, k2)); if (fPaint.x < 0.) c = mix(c, skin, ch * .85 * -fPaint.x); else c = mix(c, c * vec3(1.06, .62, .6), min(1., ch * fPaint.x * .75));
-    c = browAt(c, fBL, tn); c = browAt(c, fBR, tn); c = irisAt(c, fIL, uEL); c = irisAt(c, fIR, uER); c = lashAt(c, uEL, -1., tn); c = lashAt(c, uER, 1., tn);
-    float s = 1. - t * t; if (fLip.w > 0. && s > 0.) { float d = vB.y - line, up = fLip.x * pow(s, .6) * (1. - .18 * exp(-t * t * 90.)), dn = fLip.y * pow(s, .55), on = (1. - smoothstep(up - .0008, up + .0006, d)) * smoothstep(-dn - .0006, -dn + .001, d); float l = clamp(luma(c) / max(.02, luma(uLip * tn)), .35, 1.5); c = mix(c, fLipC * l, on * fLip.w); }
-  }
-  if (kind > .5 && !(fPaint.w > .5 && kind < 1.5)) { float b = beardAt(vB, kind), g = noise3(vB * 2300.); c = mix(c, fBeardC * .8, smoothstep(-.6, .8, b) * (kind < 1.5 ? .22 + .5 * smoothstep(.5, .8, g) : .72)); }
-  if (vB.z > uFace.w) { c = eyeLid(c, uEL, tn, 0.); c = eyeLid(c, uER, tn, fMood.z); c = mouthOpen(c, tn); c = tongueAt(c); } return c; }
 `.replace("uniform vec3 uLid,", "uniform vec3 fLipC, uLid,").replace("fLip.rgb * 0. + fLipC", "fLipC");
 
 /** The places on a head after it was put on another neck. */
@@ -190,7 +187,7 @@ export function spotsOf(head: Who, by: { y: number } = { y: 0 }): Spots {
 }
 const v4 = (a: readonly number[]) => ({ value: new THREE.Vector4(a[0], a[1], a[2] ?? 0, a[3] ?? 0) }), col = (h: string) => ({ value: new THREE.Color(h) });
 /** How much higher the lips get on this head: some models already have thick lips. */
-export const lipHeight = (head: Who, want: number) => (want <= 1 ? want : Math.min(want, .027 / (SPOTS[head].lips[0] + SPOTS[head].lips[1])));
+export const lipHeight = (head: Who, want: number) => (want <= 1 ? want : Math.min(want, (head.startsWith("film") ? .021 : .027) / (SPOTS[head].lips[0] + SPOTS[head].lips[1])));
 export type FaceUniforms = ReturnType<typeof faceUniforms>;
 /** Uniforms of one person's face; `front` = depth where the face starts. */
 export function faceUniforms(head: Who, f: FaceSettings, front: number, moved: THREE.Vector3) {

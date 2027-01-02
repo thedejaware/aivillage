@@ -68,29 +68,6 @@ function loft(rings: THREE.Vector3[][], bones: (y: number) => [number, number, n
   return g;
 }
 
-/**
- * The neck of a body: thin under the chin, wider toward the shoulders, ending just under the neckline.
- * `ring` is the neckline on this body, or null when a collar or a hood hides the end.
- */
-export function neckSurface(at: Record<string, THREE.Vector3>, size: { x: number; z: number; cz: number }, chinY: number, ring: Ring | null): THREE.BufferGeometry {
-  const rings: THREE.Vector3[][] = [], top = chinY + .034, mid = at.neck.y + .024, K = 16, pad = 1.03;
-  for (let k = 0; k <= K; k++) {
-    const u = k / K, row: THREE.Vector3[] = [];
-    for (let i = 0; i < AROUND; i++) {
-      const a = (TAU * i) / AROUND, c = Math.cos(a), s = Math.sin(a), e = { x: size.x * pad, z: size.z * pad };
-      const end = ring ? new THREE.Vector3(ring.cx + c * (ring.r[i] + .006), ring.y[i] - .004, ring.cz + s * (ring.r[i] + .006)) : new THREE.Vector3(c * e.x * 1.16, at.neck.y - .03, size.cz + s * e.z * 1.16);
-      if (u < .68) { // from the neckline up to the thin place: a soft curve, steep at the neck
-        const t = u / .68, out = (1 - t) ** 1.7, y = end.y + (mid - end.y) * (1 - (1 - t) ** 1.25);
-        row.push(new THREE.Vector3(c * e.x + (end.x - c * e.x) * out, y, size.cz + s * e.z + (end.z - size.cz - s * e.z) * out));
-      } else { const t = (u - .68) / .32, f = 1 + .03 * t - .16 * t * t * t; row.push(new THREE.Vector3(c * e.x * f, mid + (top + .05 * Math.max(0, -s) ** .45 - mid) * t, size.cz + s * e.z * f + .006 * t)); }
-    }
-    rings.push(row);
-  }
-  rings.push(rings[K].map((v) => new THREE.Vector3(v.x * .01, v.y + .004, size.cz + .006 + (v.z - size.cz - .006) * .01))); // a lid: no sky between the head and the neck
-  const lo = at.Spine.y, hi = at.neck.y;
-  return loft(rings, (y) => (y < hi + .02 ? [3, 4, THREE.MathUtils.smoothstep(y, lo, hi + .02)] : [4, 5, .75 * THREE.MathUtils.smoothstep(y, hi + .02, top)]));
-}
-
 /** The bare skull: middle and radii; the lower half is longer. */
 export interface Skull { c: THREE.Vector3; r: THREE.Vector3 }
 const depth = (v: THREE.Vector3, s: Skull) => Math.hypot((v.x - s.c.x) / s.r.x, (v.y - s.c.y) / (s.r.y * (v.y < s.c.y ? 1.35 : 1)), (v.z - s.c.z) / s.r.z);
@@ -106,6 +83,20 @@ export function intoNeck(v: THREE.Vector3, thin: { x: number; z: number; cz: num
   if (amount <= 0 || far <= .84) return v;
   const k = 1 + (.84 / far - 1) * amount; v.x *= k; v.z = thin.cz + (v.z - thin.cz) * k; return v;
 }
+
+/** Distance from the middle of a neck hole, and its edge in that direction. */
+function toRing(v: THREE.Vector3, ring: Ring): { r: number; edge: number; y: number } {
+  const x = v.x - ring.cx, z = v.z - ring.cz, n = ring.r.length, a = (((Math.atan2(z, x) / TAU) * n) % n + n) % n, i = Math.floor(a), f = a - i, at = (l: number[]) => l[i % n] * (1 - f) + l[(i + 1) % n] * f;
+  return { r: Math.hypot(x, z), edge: at(ring.r), y: at(ring.y) };
+}
+/** Gives the lower end of a neck the size of the neck hole of the clothes: a thin neck gets wider just above the collar, and nothing comes out through the cloth. `cz`: the middle of the neck itself. */
+export function fillHole(v: THREE.Vector3, ring: Ring, cz: number, slope = .042): THREE.Vector3 {
+  const d = Math.hypot(v.x, v.z - cz); if (d < 1e-4) return v;
+  const dx = v.x / d, dz = (v.z - cz) / d, { edge, y } = toRing(new THREE.Vector3(ring.cx + dx, v.y, ring.cz + dz), ring), e = (1 - THREE.MathUtils.smoothstep(v.y, y, y + slope)) ** 2;
+  v.x += (ring.cx + dx * edge * .975 - v.x) * e; v.z += (ring.cz + dz * edge * .975 - v.z) * e; return v;
+}
+/** Cloth inside the neck hole: a thick neck hid it, a thin one does not. */
+export function insideHole(v: THREE.Vector3, ring: Ring): boolean { const { r, edge, y } = toRing(v, ring); return (r < edge - .003 && v.y > y - .03) || (r < edge + (v.z - ring.cz > r * .3 ? .1 : .01) && v.y > y + .008); }
 
 /** A flat sewn band on the edge of the neck hole. */
 export function collarBand(at: Record<string, THREE.Vector3>, ring: Ring, wide = .0165): THREE.BufferGeometry {

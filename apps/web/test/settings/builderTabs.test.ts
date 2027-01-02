@@ -4,7 +4,7 @@ import {
   type Appearance
 } from "@aivillage/shared";
 import {
-  BUILDER_TABS, HEADER_KEYS, coverageProblems, nextIndex, previewFocusFor, startingLook, switchGender, tabById
+  BUILDER_TABS, HEADER_KEYS, coverageProblems, fieldsFor, nextIndex, previewFocusFor, startingLook, switchGender, tabById
 } from "../../lib/settings/builderTabs";
 
 const appearanceKeys = Object.keys(DEFAULT_APPEARANCE) as (keyof Appearance)[];
@@ -31,6 +31,14 @@ describe("avatar builder tabs", () => {
     const problems = coverageProblems(broken);
     expect(problems).toContain("skin is in 2 places");
     expect(problems).toContain("hair is missing");
+  });
+
+  it("shows the choice of the head only to a non-binary look", () => {
+    const keys = (gender: string) => fieldsFor(tabById("face"), gender).map((f) => f.key);
+    expect(keys("nonbinary")[0]).toBe("head");
+    expect(keys("female")).not.toContain("head");
+    expect(keys("male")).not.toContain("head");
+    expect(keys("male")).toEqual(tabById("face").fields.slice(1).map((f) => f.key));
   });
 
   it("groups the fields the way Bitmoji does", () => {

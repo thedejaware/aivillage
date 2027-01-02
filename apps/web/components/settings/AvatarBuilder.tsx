@@ -13,7 +13,7 @@ import { GENDERS, randomAppearance, withGender, type Appearance } from "@aivilla
 import { C } from "../hud/theme";
 import type { TwinFormValues } from "../../lib/settings/twins";
 import { messageOf } from "../../lib/settings/api";
-import { BUILDER_TABS, nextIndex, previewFocusFor, startingLook, switchGender, tabById, type TabId } from "../../lib/settings/builderTabs";
+import { fieldsFor, BUILDER_TABS, nextIndex, previewFocusFor, startingLook, switchGender, tabById, type TabId } from "../../lib/settings/builderTabs";
 import { Button, Choice, Notice, SettingsStyle, TileChoice, helpText, inputStyle, labelStyle } from "./ui";
 import { FeatureIcon } from "./featureIcons";
 
@@ -209,7 +209,7 @@ export default function AvatarBuilder({ initial, role, submitLabel, onSubmit, on
               className="av-bm-panel"
               style={{ display: "grid", gap: 20, paddingTop: 12 }}
             >
-              {current.fields.map((f) =>
+              {fieldsFor(current, look.gender).map((f) =>
                 f.kind === "swatch" ? (
                   <Choice key={f.key} label={f.label} variant="swatch" options={f.options} value={look[f.key]} onChange={set(f.key)} />
                 ) : (

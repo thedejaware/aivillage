@@ -29,18 +29,19 @@ describe("the Face tab changes a realistic face", () => {
   it("face shapes differ enough to see in the preview (0.8 pixels per mm), but stay human", () => {
     const jaw = (id: string) => { const f = faceSettings({ ...base, faceShape: id }); return 72 * (1 + f.shape[0] + f.shape[2] + f.skull[0]); };
     const height = (id: string) => { const f = faceSettings({ ...base, faceShape: id }); return 1000 * f.shape[1] + 110 * f.skull[1]; };
-    expect(jaw("square") - jaw("heart")).toBeGreaterThan(22); // mm on each side
-    expect(jaw("round") - jaw("long")).toBeGreaterThan(14);
-    expect(height("long") - height("round")).toBeGreaterThan(18);
+    expect(jaw("square") - jaw("heart")).toBeGreaterThan(13); // mm on each side
+    expect(jaw("square")).toBeLessThan(72 * 1.13); // never a box
+    expect(jaw("round") - jaw("long")).toBeGreaterThan(12);
+    expect(height("long") - height("round")).toBeGreaterThan(14);
     for (const s of FACE_SHAPES) { const f = faceSettings({ ...base, faceShape: s.id }); for (const v of f.shape) expect(Math.abs(v)).toBeLessThan(0.35); for (const v of f.skull) expect(Math.abs(v)).toBeLessThan(0.2); }
     for (const s of EYE_SHAPES) { const [x, y] = faceSettings({ ...base, eyeShape: s.id }).eye; expect(Math.min(x, y)).toBeGreaterThan(0.6); expect(Math.max(x, y)).toBeLessThan(1.45); }
   });
 
-  it("full lips are fuller on every head, but never thicker than 2.7 cm", () => {
+  it("full lips are fuller on every head, but never thicker than 2.1 cm on the heads in use", () => {
     for (const [who, s] of Object.entries(SPOTS)) {
-      const model = s.lips[0] + s.lips[1], full = model * lipHeight(who as keyof typeof SPOTS, 1.95);
-      expect(full, who).toBeLessThan(0.0271);
-      expect(full, who).toBeGreaterThan(model * 1.35);
+      const model = s.lips[0] + s.lips[1], full = model * lipHeight(who as keyof typeof SPOTS, faceSettings({ ...base, mouth: "full" }).mouth[1]);
+      expect(full, who).toBeLessThan(who.startsWith("film") ? 0.0211 : 0.0271);
+      expect(full, who).toBeGreaterThan(model * 1.2);
       expect(lipHeight(who as keyof typeof SPOTS, 0.4)).toBe(0.4);
     }
   });
@@ -53,6 +54,12 @@ describe("the Face tab changes a realistic face", () => {
     expect(f("shy").happy).toBe(1); // eyes smile closed
     expect(f("serious").brows[1]).toBeLessThan(-0.003); // inner ends of the brows down
     expect(f("smile")).toMatchObject({ open: 0, tongue: 0, happy: 0 });
+  });
+
+  it("a calm face is not a sad face", () => {
+    // -0.62 is the straight mouth of these heads, below it the corners go down
+    expect(faceSettings({ ...base, face: "calm" }).mouth[2]).toBeGreaterThan(-0.4);
+    expect(faceSettings({ ...base, face: "calm" }).lids).toBeLessThan(0.25);
   });
 
   it("an unknown saved value falls back to the plain face", () => {

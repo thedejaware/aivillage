@@ -47,27 +47,30 @@ describe("which parts a saved look uses", () => {
     for (const o of ["tshirt_jeans", "hoodie", "suit"]) expect(look({ outfit: o }).legs, o).toBe("trousers");
   });
 
-  it("puts any of the six heads on any body", () => {
-    expect(new Set(HEADS.map((h) => look({ head: h.id }).head)).size).toBe(HEADS.length);
-    expect(look({ gender: "male", head: "w2" })).toMatchObject({ body: "man" });
-    expect(realLook(withGender(DEFAULT_APPEARANCE, "male")).head).toBe("man");
-    expect(realLook(withGender(DEFAULT_APPEARANCE, "female")).head).toBe("woman");
-    expect(realLook({ ...DEFAULT_APPEARANCE, gender: "male", head: undefined as unknown as string }).head).toBe("man"); // a look saved before there was a choice
+  it("gives women and men their own head, on any saved look", () => {
+    expect(look({ gender: "female", head: "w5" }).head).toBe("film");
+    expect(look({ gender: "male", head: "m3" }).head).toBe("filmman");
+    expect(look({ gender: "nonbinary", head: "m3" }).head).toBe("filmman");
+    // saved before the new heads
+    expect(look({ gender: "female", head: "w1" }).head).toBe("film");
+    expect(look({ gender: "male", head: "m2" }).head).toBe("filmman");
+    expect(look({ gender: "nonbinary", head: "w2" }).head).toBe("film");
+    for (const skin of SKIN_TONES) expect(look({ skin: skin.id }).skin).toMatch(/^#/);
+  });
+
+  it("uses the detailed hair of the new heads for the bun and for short hair, on everybody", () => {
+    for (const gender of ["female", "male"]) {
+      expect(look({ gender, hair: "bun" })).toMatchObject({ hair: "film", cut: "full" });
+      expect(look({ gender, hair: "short" })).toMatchObject({ hair: "filmman", cut: "full" });
+    }
+    expect(look({ hair: "bun", accessory: "cap" }).hair).toBe("none");
   });
 
   it("lists every model file a look needs, and no other", () => {
-    expect(modelsFor(look({ gender: "male", head: "m1", hair: "short", outfit: "tshirt_jeans", facialHair: "none" })).sort()).toEqual(["man"]);
-    expect(modelsFor(look({ gender: "female", head: "w1", hair: "long", outfit: "suit" })).sort()).toEqual(["man", "suit", "woman"]); // the suit is measured on the man
-    expect(modelsFor(look({ gender: "male", hair: "afro", outfit: "shirt_shorts" }))).toEqual(expect.arrayContaining(["man", "hoodie", "dress", "woman"]));
-  });
-
-  it("gives the two heads with damaged ears the ears of another model when the hair shows them", () => {
-    expect(look({ head: "w4", hair: "bald" }).ears).toBe("overalls");
-    expect(look({ head: "w1", hair: "bun" }).ears).toBe("overalls");
-    expect(look({ head: "w1", hair: "long" }).ears).toBeNull();
-    expect(look({ head: "w4", hair: "afro" }).ears).toBeNull();
-    expect(look({ head: "w2", hair: "bald" }).ears).toBeNull();
-    expect(modelsFor(look({ head: "w4", hair: "bald", outfit: "hoodie" }))).toContain("overalls");
+    expect(modelsFor(look({ gender: "male", head: "m3", hair: "short", outfit: "tshirt_jeans", facialHair: "none" })).sort()).toEqual(["filmman", "man"]);
+    expect(modelsFor(look({ gender: "female", head: "w5", hair: "long", outfit: "suit" })).sort()).toEqual(["film", "man", "suit", "woman"]); // the suit is measured on the man
+    expect(modelsFor(look({ gender: "male", head: "m3", hair: "afro", outfit: "shirt_shorts" }))).toEqual(expect.arrayContaining(["filmman", "man", "hoodie", "dress", "woman"]));
+    expect(modelsFor(look({ gender: "male", head: "m3", hair: "bun", outfit: "tshirt_jeans" })).sort()).toEqual(["film", "filmman", "man", "woman"]);
   });
 
   it("tells a buzz cut from a bald head", () => {

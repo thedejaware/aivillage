@@ -94,14 +94,10 @@ export const OUTFIT_COLORS: ColorOption[] = [
 
 // ---- face & body features (Bitmoji-style: gender picks the starting look, each one is its own choice) ----
 
-/** The six real heads (3D models): any of them fits on any body. */
+/** The two real heads (3D models). Women have the first, men the second; a non-binary look can choose. */
 export const HEADS: Option[] = [
-  { id: "w1", label: "Face 1" },
-  { id: "w2", label: "Face 2" },
-  { id: "w3", label: "Face 3" },
-  { id: "w4", label: "Face 4" },
-  { id: "m1", label: "Face 5" },
-  { id: "m2", label: "Face 6" }
+  { id: "w5", label: "Softer" },
+  { id: "m3", label: "Stronger" }
 ];
 
 export const FACE_SHAPES: Option[] = [
@@ -236,16 +232,16 @@ export type FeatureKey = (typeof FEATURE_KEYS)[number];
 /** Each gender's starting face & body — the player can change every one of them. */
 export const GENDER_PRESETS: Record<string, Pick<Appearance, FeatureKey>> = {
   female: {
-    head: "w1", faceShape: "heart", eyeShape: "almond", eyeColor: "brown", brows: "arched", lashes: "long", nose: "small",
-    mouth: "full", lipColor: "rose", blush: "soft", facialHair: "none", build: "curvy", height: "medium"
+    head: "w5", faceShape: "oval", eyeShape: "almond", eyeColor: "brown", brows: "natural", lashes: "natural", nose: "straight",
+    mouth: "natural", lipColor: "natural", blush: "soft", facialHair: "none", build: "curvy", height: "medium"
   },
   male: {
-    head: "m1", faceShape: "square", eyeShape: "narrow", eyeColor: "brown", brows: "thick", lashes: "none", nose: "straight",
-    mouth: "wide", lipColor: "natural", blush: "none", facialHair: "stubble", build: "broad", height: "tall"
+    head: "m3", faceShape: "oval", eyeShape: "almond", eyeColor: "brown", brows: "natural", lashes: "none", nose: "straight",
+    mouth: "natural", lipColor: "natural", blush: "none", facialHair: "stubble", build: "broad", height: "tall"
   },
   nonbinary: {
-    head: "w2", faceShape: "oval", eyeShape: "round", eyeColor: "hazel", brows: "natural", lashes: "natural", nose: "button",
-    mouth: "natural", lipColor: "nude", blush: "none", facialHair: "none", build: "slim", height: "medium"
+    head: "w5", faceShape: "oval", eyeShape: "almond", eyeColor: "hazel", brows: "natural", lashes: "natural", nose: "straight",
+    mouth: "natural", lipColor: "natural", blush: "none", facialHair: "none", build: "slim", height: "medium"
   }
 };
 
@@ -305,6 +301,7 @@ export function validateAppearance(input: unknown): Appearance {
     const v = valid(key, options);
     if (v) out[key] = v;
   }
+  if (gender !== "nonbinary") out.head = GENDER_PRESETS[gender].head; // women and men each have their own head
   return out;
 }
 
@@ -328,7 +325,7 @@ export function randomAppearance(random: () => number = Math.random): Appearance
     accessory,
     outfit: pick(OUTFITS),
     outfitColor: pick(OUTFIT_COLORS),
-    head: pick(isMale ? HEADS.slice(4) : isFemale ? HEADS.slice(0, 4) : HEADS),
+    head: isMale || isFemale ? base.head : pick(HEADS),
     faceShape: pick(FACE_SHAPES),
     eyeShape: pick(EYE_SHAPES),
     eyeColor: pick(EYE_COLORS),

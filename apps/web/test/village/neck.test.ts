@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { intoNeck, neckSize, neckSurface, neckline, underSkull, rounder, smoothAround } from "../../components/village/avatar/real/neck";
+import { fillHole, insideHole, intoNeck, neckSize, neckline, underSkull, rounder, smoothAround } from "../../components/village/avatar/real/neck";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -8,20 +8,6 @@ describe("clean surfaces", () => {
   it("smooths a ragged edge but keeps its size", () => {
     const rough = Array.from({ length: 40 }, (_, i) => 0.06 + (i % 2 ? 0.01 : -0.01)), s = smoothAround(rough, 4);
     for (const v of s) expect(v).toBeCloseTo(0.06, 5);
-  });
-
-  it("makes one closed neck from under the neckline up into the head", () => {
-    const at = { Spine: V(0, 1.25, 0), neck: V(0, 1.33, 0) }, ring = { cx: 0, cz: 0.01, r: new Array(40).fill(0.075), y: new Array(40).fill(1.31) };
-    const g = neckSurface(at, { x: 0.042, z: 0.045, cz: 0.01 }, 1.38, ring), b = new THREE.Box3().setFromBufferAttribute(g.attributes.position as THREE.BufferAttribute);
-    expect(b.min.y).toBeLessThan(1.31);
-    expect(b.max.y).toBeGreaterThan(1.4);
-    expect(b.max.x).toBeCloseTo(0.081, 3); // as wide as the neck hole at the bottom
-    for (let i = 0; i < 40; i++) expect(g.attributes.normal.getX(i * 1) * Math.cos((Math.PI * 2 * i) / 40) + g.attributes.normal.getZ(i) * Math.sin((Math.PI * 2 * i) / 40)).toBeGreaterThan(0); // looks outward
-  });
-
-  it("closes the top of the neck, so no sky shows between the head and the neck", () => {
-    const at = { Spine: V(0, 1.25, 0), neck: V(0, 1.33, 0) }, g = neckSurface(at, { x: 0.042, z: 0.045, cz: 0.01 }, 1.38, null), P = g.attributes.position, n = P.count;
-    for (let i = n - 40; i < n; i++) expect(Math.hypot(P.getX(i), P.getZ(i) - 0.016)).toBeLessThan(0.002);
   });
 
   it("measures the whole neck when a collar hides its back", () => {
@@ -69,5 +55,31 @@ describe("clean surfaces", () => {
     const r = rounder(g);
     expect(r.index!.count).toBe(g.index!.count * 4);
     expect(off(r)).toBeLessThan(off(g) * 0.45);
+  });
+
+  it("a thin neck gets wide at the collar, so that nobody looks into the clothes", () => {
+    const ring = { cx: 0, cz: 0, r: Array(40).fill(0.08), y: Array(40).fill(1.3) }, at = (y: number, r = 0.05) => { const v = fillHole(V(r, y, 0), ring, 0); return Math.hypot(v.x, v.z); };
+    expect(at(1.3)).toBeGreaterThan(0.075);
+    expect(at(1.28)).toBeLessThan(0.08); // stays inside the cloth
+    expect(at(1.32)).toBeGreaterThan(0.05);
+    expect(at(1.32)).toBeLessThan(at(1.305)); // a soft slope
+    expect(at(1.36)).toBeCloseTo(0.05); // the neck itself stays thin
+    expect(at(1.28, 0.1)).toBeLessThan(0.08); // shoulders of the head model go in
+    expect(at(1.36, 0.1)).toBeCloseTo(0.1); // the jaw stays
+  });
+
+  it("a neck behind the middle of the collar still spreads to all sides", () => {
+    const ring = { cx: 0, cz: 0.05, r: Array(40).fill(0.08), y: Array(40).fill(1.3) };
+    expect(fillHole(V(0, 1.29, 0.04), ring, 0).z).toBeCloseTo(0.05 + 0.078); // its front goes to the front
+    expect(fillHole(V(0, 1.29, -0.04), ring, 0).z).toBeCloseTo(0.05 - 0.078);
+  });
+
+  it("finds the scraps of cloth inside the neck hole", () => {
+    const ring = { cx: 0, cz: 0, r: Array(40).fill(0.08), y: Array(40).fill(1.3) };
+    expect(insideHole(V(0.05, 1.31, 0), ring)).toBe(true);
+    expect(insideHole(V(0, 1.29, -0.06), ring)).toBe(true);
+    expect(insideHole(V(0, 1.33, 0.14), ring)).toBe(true); // a bit of the chin with the colour of the shirt
+    expect(insideHole(V(0.082, 1.3, 0), ring)).toBe(false); // the edge itself
+    expect(insideHole(V(0.05, 1.2, 0), ring)).toBe(false); // the shirt below
   });
 });

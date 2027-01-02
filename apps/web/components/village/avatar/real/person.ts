@@ -6,11 +6,12 @@ import * as THREE from "three";
 import { load, neighbours, withoutCrumbs, PARTS, type Src, type Part } from "./segment";
 import { BIKE, PoseBlender, bikeCrank, hipHeight, faceFor, type Rig } from "../pose";
 import { BIKE_BAR, BIKE_BIG, BIKE_SEAT_TOP, UNIT, kneeForFloor } from "./fit";
-import { MEASURED_ON, isOutfit, type Body, type HairCut, type Outfit, type RealLook, type Who } from "./look";
+import { FILM_BODY, MEASURED_ON, isFilm, isOutfit, type Body, type HairCut, type Outfit, type RealLook, type Who } from "./look";
 import type { AvatarPose } from "../types";
 import { loadOutfit } from "./tpose";
 import { BEARD_LAYERS, BEARD_PLACE, SKULL_VERTEX, SPOTS, spotsOf, FACE_PIXEL, FACE_VERTEX, MOUTH_MOOD, faceUniforms, type FaceUniforms } from "./face";
-import { intoNeck, underSkull, type Skull, collarBand, neckSize, neckSurface, neckline, rounder, type Ring } from "./neck";
+import { fillHole, insideHole, intoNeck, underSkull, type Skull, collarBand, neckSize, neckline, rounder, type Ring } from "./neck";
+import { filmHair, filmMaterial, filmUniforms, loadFilm, type FilmSrc, type FilmUniforms } from "./film";
 import { bendArm, handTurn, reachFor, rollToHand, type Reach } from "./reach";
 export type Look = RealLook;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -25,7 +26,7 @@ const loading = new Map<Who, Promise<void>>();
 function need(w: Who): Promise<void> {
   let p = loading.get(w);
   if (!p) {
-    p = (isOutfit(w) ? need(MEASURED_ON[w]).then(() => loadOutfit(w, kit.src[MEASURED_ON[w]], ORDER)) : load(w)).then((s) => { if (isOutfit(w)) keepFace(s, w); kit.src[w] = s; kit.nb[w] = neighbours(s); kit.head[w] = headM(s, w); });
+    p = (isFilm(w) ? need(FILM_BODY[w]).then((): Promise<Src> => loadFilm(w, kit.src[FILM_BODY[w]], ORDER)) : isOutfit(w) ? need(MEASURED_ON[w]).then(() => loadOutfit(w, kit.src[MEASURED_ON[w]], ORDER)) : load(w)).then((s) => { if (isOutfit(w) || isFilm(w)) keepFace(s, w); kit.src[w] = s; kit.nb[w] = neighbours(s); kit.head[w] = headM(s, w); });
     loading.set(w, p); p.catch(() => loading.delete(w));
   }
   return p;
@@ -60,6 +61,7 @@ function build(k: Kit, w: Who, tris: number[], warp: Warp | null, rigidHead = fa
   const g = new THREE.BufferGeometry(); g.setAttribute("aEdge", new THREE.BufferAttribute(ed, 1)); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(J, 4)); g.setAttribute("skinWeight", new THREE.Float32BufferAttribute(W, 4)); g.setIndex(ix);
   // smooth normals across texture seams
   const N = new Map<number, THREE.Vector3>(), a = V(), b = V(), c = V(); for (let i = 0; i < ix.length; i += 3) { a.fromArray(pos, ix[i] * 3); b.fromArray(pos, ix[i + 1] * 3); c.fromArray(pos, ix[i + 2] * 3); const n = b.sub(a).cross(c.sub(a)); for (let q = 0; q < 3; q++) { const id = wl[ix[i + q]]; (N.get(id) ?? N.set(id, V()).get(id)!).add(n); } }
+  const T = s.geo.attributes.tangent, fine = s.geo.attributes.normal; if (T) { const t4 = new Float32Array(map.size * 4), n3 = new Float32Array(map.size * 3); map.forEach((n, i) => { n3.set([fine.getX(i), fine.getY(i), fine.getZ(i)], n * 3); t4.set([T.getX(i), T.getY(i), T.getZ(i), T.getW(i)], n * 4); }); g.setAttribute("normal", new THREE.BufferAttribute(n3, 3)); g.setAttribute("tangent", new THREE.BufferAttribute(t4, 4)); return g; } // its surface picture belongs to these
   const nn: number[] = []; wl.forEach((id) => { const n = N.get(id)!.clone().normalize(); nn.push(n.x, n.y, n.z); }); g.setAttribute("normal", new THREE.Float32BufferAttribute(nn, 3)); return g;
 }
 /** Re-fit a part from one skeleton to the other: every bone carries its skin to the same bone of the other body. */
@@ -98,7 +100,7 @@ const skinTone = (h: string) => { const c = lin(h), m = Math.max(c.r, c.g, c.b);
 /** The pieces of a hair style on a head: some styles are another style, cut or moved. */
 function hairParts(k: Kit, W: Who, cut: HairCut, to: Who): THREE.BufferGeometry[] {
   const s = k.src[W], m = k.head[W], E = m.ear, fit = W === to ? null : hairFit(k, W, to), hair = withoutCrumbs(k.nb[W].nb, (t) => s.tri[t] === 1, 150);
-  const mid = (t: number, c: number) => (s.pos[s.idx[t * 3] * 3 + c] + s.pos[s.idx[t * 3 + 1] * 3 + c] + s.pos[s.idx[t * 3 + 2] * 3 + c]) / 3, tail = (t: number) => Math.abs(mid(t, 0) - E.x) > m.w * .5 + .012 && mid(t, 1) < E.y + .12, side = m.w * .5 - .014;
+  const mid = (t: number, c: number) => (s.pos[s.idx[t * 3] * 3 + c] + s.pos[s.idx[t * 3 + 1] * 3 + c] + s.pos[s.idx[t * 3 + 2] * 3 + c]) / 3, tail = (t: number) => { const d = Math.abs(mid(t, 0) - E.x), y = mid(t, 1) - E.y; return (d > m.w * .5 + .012 && y < .12) || (d > m.w * .36 && y < -.02); }, side = m.w * .5 - .014;
   const tie = (t: number) => hair(t) && mid(t, 0) - E.x > m.w * .5 + .004 && mid(t, 1) < E.y + .09; // the left pigtail alone
   const make = (want: (t: number) => boolean, own: Warp | null, rigid = true, never: (t: number) => boolean = () => false) => build(k, W, pick(k, W, want, true).filter((t) => !never(t)), own || fit ? (v, b, w) => { own?.(v, b, w); fit?.(v, b, w); } : null, rigid);
   if (cut === "full") return [make(hair, null, W !== "woman")];
@@ -166,26 +168,18 @@ function beardShell(k: Kit, w: Who) {
   out.setAttribute("aLayer", new THREE.BufferAttribute(la, 1)); out.setIndex(ix); return out;
 }
 /** mode 0 skin, 1 cloth, 2 hair, 3 as is, 5 trousers in another colour, 6 a whole outfit (only the coloured cloth and the skin change). Works on the picture colours, so folds and eyes stay. */
-function material(k: Kit, w: Who, mode: number, color: string, hairColor = "#000", cloth = "#000", face: FaceUniforms | null = null) {
+function material(k: Kit, w: Who, mode: number, color: string, hairColor = "#000", cloth = "#000") {
   const s = k.src[w], m = new THREE.MeshStandardMaterial({ map: s.tex, roughness: mode === 2 ? .6 : .85, metalness: 0, side: mode === 0 ? THREE.FrontSide : THREE.DoubleSide });
   s.tex.anisotropy = 8; const part = [0, 2, 1, 3, 2, 3, 2][mode], main = (i: number) => { const r = s.rgb[i * 3], g = s.rgb[i * 3 + 1], b = s.rgb[i * 3 + 2]; return mode !== 6 || (w === "hoodie" ? g < r * .5 && r > 60 : b > r * 1.3); }; const ref = new THREE.Color(0, 0, 0); let n = 0; const c = new THREE.Color();
   s.tri.forEach((t, i) => { if (t === part && main(i) && (mode !== 0 || s.rgb[i * 3] > (w === "hoodie" ? 80 : 120))) { c.setRGB(s.rgb[i * 3] / 255, s.rgb[i * 3 + 1] / 255, s.rgb[i * 3 + 2] / 255, THREE.SRGBColorSpace); ref.add(c); n++; } }); ref.multiplyScalar(1 / Math.max(1, n));
-  const u = { ...(face ?? {}), uT: { value: mode === 0 ? skinTone(color) : lin(color) }, uR: { value: ref }, uMode: { value: mode }, uBare: { value: mode === 0 && face && hairColor === color ? 1 : 0 }, uWho: { value: ["man", "woman", "dress", "hoodie", "overalls", "suit"].indexOf(w) }, uH: { value: hairColor === color ? skinTone(color) : lin(hairColor).multiplyScalar(.8) }, uNeck: { value: s.at.Head.y - .02 } }; if (mode === 0) m.defines = { ...m.defines, EDGE: 1, ...(face ? { FACE: 1 } : {}) };
-  m.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, u); if (mode === 0) sh.vertexShader = "attribute float aEdge; varying float vEdge; varying float vBY; varying vec3 vB;\n" + (face ? FACE_VERTEX : "") + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vEdge = aEdge; vBY = position.y; vB = position;" + (face ? " transformed = bendFace(position);" : "")); sh.fragmentShader = "uniform vec3 uT, uR, uH; uniform float uBare; uniform int uMode, uWho;\n#ifdef EDGE\nvarying float vEdge; varying float vBY; varying vec3 vB; uniform float uNeck; uniform vec3 uCloth;\n" + (face ? FACE_PIXEL : "") + "\n#else\nconst float vEdge = 0.;\n#endif\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+  const u = { uT: { value: mode === 0 ? skinTone(color) : lin(color) }, uR: { value: ref }, uMode: { value: mode }, uWho: { value: ["man", "woman", "dress", "hoodie", "overalls", "suit"].indexOf(w) }, uH: { value: hairColor === color ? skinTone(color) : lin(hairColor).multiplyScalar(.8) }, uNeck: { value: s.at.Head.y - .02 } }; if (mode === 0) m.defines = { ...m.defines, EDGE: 1 };
+  m.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, u); if (mode === 0) sh.vertexShader = "attribute float aEdge; varying float vEdge; varying float vBY; varying vec3 vB;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vEdge = aEdge; vBY = position.y; vB = position;"); sh.fragmentShader = "uniform vec3 uT, uR, uH; uniform int uMode, uWho;\n#ifdef EDGE\nvarying float vEdge; varying float vBY; varying vec3 vB; uniform float uNeck; uniform vec3 uCloth;\n#else\nconst float vEdge = 0.;\n#endif\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
     { vec3 c = diffuseColor.rgb, g = pow(c, vec3(1./2.2)); float mx = max(g.r, max(g.g, g.b)), mn = min(g.r, min(g.g, g.b)), sat = mx > 0. ? (mx - mn) / mx : 0., l = dot(c, vec3(.3, .59, .11)), lr = dot(uR, vec3(.3, .59, .11));
       float gy = mx - mn > .01 ? (g.g - g.b) / (mx - mn) : 0.; // hue inside the red..yellow wedge
       if (uMode == 0) { float m = smoothstep(.12, .24, sat) * smoothstep(.07, .27, l / lr); diffuseColor.rgb = mix(c, mix(c * uT / uR, uT * (.5 + .5 * clamp(l / lr, .3, 1.5)), .62), m); float dk = smoothstep(.2, .6, vEdge);
-#ifdef FACE
- dk = max(dk, outsideFace());
-#endif
- dk *= max(uBare, 1. - smoothstep(.13, .36, l / lr)); diffuseColor.rgb = mix(diffuseColor.rgb, uH, dk);
+ dk *= 1. - smoothstep(.13, .36, l / lr); diffuseColor.rgb = mix(diffuseColor.rgb, uH, dk);
 #ifdef EDGE
-#ifdef FACE
- diffuseColor.rgb = paintFace(diffuseColor.rgb, uT / uR);
-#endif
-#ifndef FACE
  if (uWho == 2 && g.g < g.r * .5) diffuseColor.rgb = uCloth * .9; else if (vBY < uNeck && (sat < .2 || g.g > g.r * .95)) diffuseColor.rgb = uT * .8;
-#endif
 #endif
  }
       else if (uMode == 1 || uMode == 4) { bool white = uWho == 0 && sat < .2 && l > .3; bool cloth = uWho == 2 ? g.g < g.r * .5 : uWho == 0 ? (white || (g.g > g.r * .99 && g.b < g.g * 1.01)) : (gy > .42 && g.r >= g.g); if (!cloth && uMode == 1) discard; if (!cloth || white) diffuseColor.rgb = uT; else diffuseColor.rgb = uT * clamp(l / lr, uMode == 4 ? .72 : .35, 1.7); }
@@ -201,12 +195,12 @@ function material(k: Kit, w: Who, mode: number, color: string, hairColor = "#000
       else if (uMode == 5) diffuseColor.rgb = uT * clamp(.45 + .55 * l / lr, .4, 1.45);
       else if (uMode == 2) { if (mx > .46) discard; diffuseColor.rgb = uT * clamp(.55 + .45 * l / lr, .5, 1.5); } }`); };
   if (w === "dress" && mode === 1) { const A = s.at, sit = { value: 0 }, box = { value: new THREE.Vector4(A.Hips.y - .02, A.LeftLeg.y + .12, A.Hips.z - .012, 0) }, prev = m.onBeforeCompile; m.userData.sit = sit; m.onBeforeCompile = (sh, r) => { prev(sh, r); sh.uniforms.uSit = sit; sh.uniforms.uBox = box; sh.vertexShader = "uniform float uSit; uniform vec4 uBox;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n float lap = uSit * (1. - smoothstep(uBox.y, uBox.x, position.y)); transformed.z = mix(position.z, uBox.z + (position.z - uBox.z) * .7, lap); transformed.x *= 1. - .1 * lap;"); }; }
-  m.customProgramCacheKey = () => "kit" + mode + (face ? "f" : "") + (w === "dress" ? "d" : ""); (u as any).uCloth = { value: lin(cloth) }; return m;
+  m.customProgramCacheKey = () => "kit" + mode + (w === "dress" ? "d" : ""); (u as any).uCloth = { value: lin(cloth) }; return m;
 }
 /** An outfit model on this person: it keeps its own rest pose, its bones follow the same movement. P = where its joints are now. */
 interface Worn { bones: THREE.Bone[]; A: Record<string, THREE.Vector3>; C: Record<string, THREE.Quaternion>; S: THREE.Matrix4[]; P: Record<string, THREE.Vector3> }
 /** how wide each model is, next to the woman */
-const GIRTH: Record<Who, number> = { man: 1.16, woman: 1, dress: 1, hoodie: 1, overalls: 1, suit: 1.16 };
+const GIRTH: Record<Who, number> = { man: 1.16, woman: 1, dress: 1, hoodie: 1, overalls: 1, suit: 1.16, film: 1, filmman: 1.16 };
 export class Person {
   /** places where the game hangs things: same frames as the old rig, in village units (next to `group`, not inside it) */
   mounts = { handR: new THREE.Group(), handL: new THREE.Group(), elbowL: new THREE.Group(), chest: new THREE.Group(), head: new THREE.Group(), headTop: new THREE.Group() }; rig: Rig | null = null;
@@ -216,9 +210,11 @@ export class Person {
   size = 1; private follow = { left: 0, right: 0 }; private last: { left?: Reach; right?: Reach } = {};
   /** the head can come from another model; `moved` puts it on this neck */
   H: Who; moved: THREE.Vector3;
+  /** the film head: its eyes move, and it gets soft light from all sides */
+  film: FilmUniforms | null = null; filmSkin: THREE.MeshPhysicalMaterial | null = null; scalpSkin: THREE.MeshStandardMaterial | null = null; private look2 = { at: 1, x: 0, y: 0 };
   face: FaceUniforms; blinkAt: number; blink = 0; happy = 0; open = 0; clock = 0;
   constructor(public k: Kit, public look: Look) {
-    this.blinkAt = .6 + Math.random() * 2.5; const B = look.body; const s = k.src[B]; this.at = s.at; this.H = look.head; this.moved = V(); if (this.H !== B) this.moved.set(0, SPOTS[B].head[1] - SPOTS[this.H].head[1], neckSize(s, SPOTS[B].head[1]).cz - neckSize(k.src[this.H], SPOTS[this.H].head[1]).cz); this.face = faceUniforms(this.H, look.face, k.head[this.H].n.z - .075 + this.moved.z, this.moved); this.bones = ORDER.map((n) => { const b = new THREE.Bone(); b.name = n; b.position.copy(this.at[n]); b.matrixAutoUpdate = true; this.group.add(b); this.q[n] = new THREE.Quaternion(); this.p[n] = this.at[n].clone(); return b; });
+    this.blinkAt = .6 + Math.random() * 2.5; const B = look.body; const s = k.src[B]; this.at = s.at; this.H = look.head; this.moved = V(); this.moved.set(0, SPOTS[B].head[1] - SPOTS[this.H].head[1], neckSize(s, SPOTS[B].head[1]).cz - neckSize(k.src[this.H], SPOTS[this.H].head[1]).cz); this.face = faceUniforms(this.H, look.face, k.head[this.H].n.z - .075 + this.moved.z, this.moved); this.bones = ORDER.map((n) => { const b = new THREE.Bone(); b.name = n; b.position.copy(this.at[n]); b.matrixAutoUpdate = true; this.group.add(b); this.q[n] = new THREE.Quaternion(); this.p[n] = this.at[n].clone(); return b; });
     const inv = ORDER.map((n) => new THREE.Matrix4().makeTranslation(-this.at[n].x, -this.at[n].y, -this.at[n].z)); const sk = new THREE.Skeleton(this.bones, inv);
     const add = (g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.SkinnedMesh(g, m); o.bind(sk, new THREE.Matrix4()); o.frustumCulled = false; o.raycast = () => {}; o.castShadow = o.receiveShadow = true; this.group.add(o); return o; };
     const part = (w: Who, p: Part) => { const i = PARTS.indexOf(p); return (t: number) => k.src[w].tri[t] === i; };
@@ -226,13 +222,7 @@ export class Person {
     const bald = look.hair === "none" && !look.buzz, roots = bald ? look.skin : look.hairColor;
     const H: Who = this.H, headSkin = part(H, "skin"), headArm = armBone(H), moved = this.moved, isSkin = part(B, "skin"), arm = armBone(B), cyT = (w: Who, t: number) => { const q = k.src[w]; return (q.pos[q.idx[t * 3] * 3 + 1] + q.pos[q.idx[t * 3 + 1] * 3 + 1] + q.pos[q.idx[t * 3 + 2] * 3 + 1]) / 3; };
     const czT = (w: Who, t: number) => { const q = k.src[w]; return (q.pos[q.idx[t * 3] * 3 + 2] + q.pos[q.idx[t * 3 + 1] * 3 + 2] + q.pos[q.idx[t * 3 + 2] * 3 + 2]) / 3; };
-    const cxT = (w: Who, t: number) => { const q = k.src[w]; return (q.pos[q.idx[t * 3] * 3] + q.pos[q.idx[t * 3 + 1] * 3] + q.pos[q.idx[t * 3 + 2] * 3]) / 3; };
-    const bare = look.hair === "none", tidy = tidyHead(k, H, bare), ownEar = (t: number) => look.ears !== null && Math.abs(cxT(H, t) - k.head[H].ear.x) > EARS - .004 && czT(H, t) < k.head[H].ear.z + .04;
-    /** a dark curl beside the brows that was taken for skin */
-    const curl = (t: number) => bare && Math.abs(cxT(H, t) - k.head[H].ear.x) > SPOTS[H].br[2] - .002 && cyT(H, t) > SPOTS[H].r[1] + .008 && Math.max(...[0, 1, 2].map((c) => k.src[H].rgb[t * 3 + c])) < 125;
-    // behind the ears the head ends higher: there the new neck reaches up under the hair
-    const headOn = (cut: number) => add(geom(k, `head-${H}-${B}-${cut}-${bare}-${look.ears}`, () => rounder(build(k, H, pick(k, H, (t) => headSkin(t) && !headArm(t) && cyT(H, t) > cut + (czT(H, t) < k.head[H].ear.z ? (H === "suit" ? .08 : .058) : 0) && !ownEar(t) && !curl(t), false), (v, b, w) => { tidy(v, b, w); v.add(moved); }, H !== B), EARS)), material(k, H, 0, look.skin, roots, "#000", this.face));
-    if (look.ears) { const E = look.ears; add(geom(k, `ears-${E}-${H}-${B}`, () => earsOf(k, E, H).translate(moved.x, moved.y, moved.z)), onSkull(new THREE.MeshStandardMaterial({ color: skinTone(look.skin), roughness: .85, side: THREE.DoubleSide }), this.face)); }
+    const bare = look.hair === "none", tidy = tidyHead(k, H, bare);
     const wear = (T: Outfit) => {
       // a T-pose outfit keeps its own rest pose: its bones are driven by the same movement
       const A: Record<string, THREE.Vector3> = {}; for (const n of ORDER) A[n] = k.src[T].at[n].clone();
@@ -247,8 +237,9 @@ export class Person {
       const sk2 = new THREE.Skeleton(bones, ORDER.map((n) => new THREE.Matrix4().makeTranslation(-A[n].x, -A[n].y, -A[n].z)));
       return (g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.SkinnedMesh(g, m); o.bind(sk2, new THREE.Matrix4()); o.frustumCulled = false; o.raycast = () => {}; o.castShadow = o.receiveShadow = true; if (m.userData.sit) this.sit.push(m.userData.sit); this.group.add(o); };
     };
-    const neckCut = SPOTS[H].head[1] - .028, clean = (T: Who, near = 0) => (t: number) => k.src[T].tri[t] === 0 && cyT(T, t) > k.src[T].at.Spine.y - .06 && (near ? Math.abs(k.src[T].pos[k.src[T].idx[t * 3] * 3]) < near : !armBone(T)(t)); // the bare skin around a neckline: the new neck replaces it
+    const clean = (T: Who, near = 0) => (t: number) => k.src[T].tri[t] === 0 && cyT(T, t) > k.src[T].at.Spine.y - .06 && (near ? Math.abs(k.src[T].pos[k.src[T].idx[t * 3] * 3]) < near : !armBone(T)(t)); // the bare skin around a neckline: the new neck replaces it
     let hole: Ring | null = null;
+    const scrap = (T: Who, t: number) => { const ring = rings.get(`ring-${T}`), s = k.src[T], c = V(), p = V(); if (!ring) return false; for (let j = 0; j < 3; j++) c.addScaledVector(p.fromArray(s.pos, s.idx[t * 3 + j] * 3), 1 / 3); return insideHole(c, ring); };
     /** a sewn band on the neck hole of an outfit, and the same ring on this body */
     const collar = (T: Who, put: (g: THREE.BufferGeometry, m: THREE.Material) => unknown, color: string | null, onBody: (v: THREE.Vector3, up: number) => THREE.Vector3) => {
       const key = `ring-${T}`, ring = rings.get(key) ?? neckline(k.src[T], k.nb[T].nb, SPOTS[T].head[1]); if (!ring) return; rings.set(key, ring);
@@ -258,21 +249,21 @@ export class Person {
     };
     const worn = (v: THREE.Vector3, up: number) => { const X = this.extras[this.extras.length - 1], o = V(); for (const [n, w] of [["Spine", 1 - up], ["neck", up]] as const) o.addScaledVector(v.clone().sub(X.A[n]).applyMatrix4(X.S[ORDER.indexOf(n)]).add(this.at[n]), w); return o; };
     if (look.top === "dress") {
-      headOn(neckCut); const put = wear("dress"), A = k.src.dress.at, dSkin = part("dress", "skin"), long = look.sleeves, bare = armBone("dress");
+      const put = wear("dress"), A = k.src.dress.at, dSkin = part("dress", "skin"), long = look.sleeves, bare = armBone("dress");
       put(geom(k, `dress-skin-${!!long}`, () => build(k, "dress", pick(k, "dress", (t) => dSkin(t) && cyT("dress", t) < A.neck.y + .03, true).filter((t) => (dSkin(t) || cyT("dress", t) > A.Spine01.y) && !(long && bare(t)) && !clean("dress")(t)), null)), material(k, "dress", 0, look.skin, look.hairColor, look.topColor));
-      const cloth = material(k, "dress", 1, look.topColor); put(geom(k, "dress-top", () => build(k, "dress", pick(k, "dress", part("dress", "top"), true), null)), look.skirtColor ? twoColours(cloth, A.Spine02.y - .012, look.skirtColor) : cloth); put(geom(k, "dress-shoes", () => build(k, "dress", pick(k, "dress", part("dress", "shoes"), false), null)), material(k, "dress", 3, ""));
       collar("dress", put, look.topColor, worn);
+      const cloth = material(k, "dress", 1, look.topColor); put(geom(k, "dress-top", () => build(k, "dress", pick(k, "dress", part("dress", "top"), true).filter((t) => !scrap("dress", t)), null)), look.skirtColor ? twoColours(cloth, A.Spine02.y - .012, look.skirtColor) : cloth); put(geom(k, "dress-shoes", () => build(k, "dress", pick(k, "dress", part("dress", "shoes"), false), null)), material(k, "dress", 3, ""));
       if (long) { const s2 = k.src[long], L = s2.at, q = (t: number) => Math.abs(s2.pos[s2.idx[t * 3] * 3] + s2.pos[s2.idx[t * 3 + 1] * 3] + s2.pos[s2.idx[t * 3 + 2] * 3]) / 3, x0 = L.LeftArm.x + .045;
         wear(long)(geom(k, `sleeves-${long}`, () => build(k, long, pick(k, long, (t) => s2.tri[t] !== 1 && q(t) > x0 && armBone(long)(t), false), (v) => { const e = .8 + .2 * THREE.MathUtils.smoothstep(Math.abs(v.x), x0, x0 + .12), c = L.LeftArm.clone().lerp(L.LeftForeArm, THREE.MathUtils.clamp((Math.abs(v.x) - L.LeftArm.x) / (L.LeftForeArm.x - L.LeftArm.x), 0, 1)); v.y = c.y + (v.y - c.y) * e; v.z = c.z + (v.z - c.z) * e; })), outfitColours(k, long, material(k, long, 6, look.topColor), look)); }
     } else if (isOutfit(look.top)) {
-      const T = look.top, s2 = k.src[T], put = wear(T), skinNear = clean(T); headOn(neckCut);
+      const T = look.top, s2 = k.src[T], put = wear(T), skinNear = clean(T);
       put(geom(k, `outfit-${T}`, () => build(k, T, pick(k, T, (t) => s2.tri[t] === 2 || (s2.tri[t] === 0 && cyT(T, t) < s2.at.neck.y + .03 && !(T === "overalls" && skinNear(t))), false), null)), outfitColours(k, T, material(k, T, 6, look.topColor), look));
       collar(T, put, T === "overalls" ? "#f3f3ef" : null, worn);
     } else {
     const same = look.top === B, T = look.top, tSkin = part(T, "skin"), tArm = armBone(T);
-    headOn(neckCut); { const f = same ? null : refit(k, T, B); collar(T, add, look.topColor, (v, up) => { f?.(v, [3, 4, 0, 0], [1 - up, up, 0, 0]); return v; }); }
+    { const f = same ? null : refit(k, T, B); collar(T, add, look.topColor, (v, up) => { f?.(v, [3, 4, 0, 0], [1 - up, up, 0, 0]); return v; }); }
     add(geom(k, `arms-${T}-${B}`, () => build(k, T, pick(k, T, (t) => tSkin(t) && tArm(t) && !clean(T, .14)(t), false), same ? null : refit(k, T, B))), material(k, T, 0, look.skin, look.hairColor));
-    add(geom(k, `top-${T}-${B}`, () => build(k, T, pick(k, T, part(T, "top"), true), same ? null : refit(k, T, B))), material(k, T, 1, look.topColor));
+    add(geom(k, `top-${T}-${B}`, () => build(k, T, pick(k, T, part(T, "top"), true).filter((t) => !scrap(T, t)), same ? null : refit(k, T, B))), material(k, T, 1, look.topColor));
     if (look.legs === "shorts") {
       const cut = this.at.LeftLeg.y + .075, D = k.src.dress.at.LeftLeg.y + .2, bare = part("dress", "skin"), axis = (x: number, y: number) => { const S = x > 0 ? "Left" : "Right", a = this.at[S + "UpLeg"], b = this.at[S + "Leg"]; return a.clone().lerp(b, THREE.MathUtils.clamp((a.y - y) / (a.y - b.y), 0, 1)); };
       const wide: Warp = (v) => { const e = THREE.MathUtils.smoothstep(this.at.Hips.y - .12 - v.y, 0, .22), c = axis(v.x, v.y); v.x = c.x + (v.x - c.x) * (1 + .13 * e); v.z = c.z + (v.z - c.z) * (1 + .13 * e); };
@@ -283,12 +274,20 @@ export class Person {
     add(geom(k, `legs-${B}`, () => build(k, B, pick(k, B, (t) => part(B, "pants")(t) || part(B, "shoes")(t), false), null)), material(k, B, 3, "#fff"));
     }
     }
-    const shift = (g: THREE.BufferGeometry) => (H === B ? g : g.translate(moved.x, moved.y, moved.z));
+    const own = look.hair === H;
+    {
+      const s3 = k.src[H] as FilmSrc, chin = SPOTS[H].head[1], ring = hole as Ring | null, n = ring ? ring.r.length : 0, front = ring ? (ring.r[Math.round(n / 4)] + ring.r[Math.round(n * .75)]) / 2 : .058, sides = ring ? (ring.r[0] + ring.r[n / 2]) / 2 : .058;
+      const mid = neckSize(s3, chin).cz + moved.z;
+      // its own neck goes down into the neck hole
+      this.film = filmUniforms({ skin: skinTone(look.skin), hair: lin(look.hairColor), bald, ownBrows: look.ownBrows, neck: { y: ring ? Math.min(...ring.y) - .035 : chin + moved.y - .1, r: ring ? 9 : front * 1.03, flat: front / sides, z: ring ? ring.cz : s3.neckZ + moved.z, chin: chin + moved.y } });
+      this.filmSkin = filmMaterial(s3, this.face, this.film);
+      add(geom(k, `${H}-${B}-${own}-${bare}-${look.top}`, () => build(k, H, pick(k, H, (t) => (own || s3.tri[t] === 0 || cyT(H, t) < chin - .012) && cyT(H, t) > chin - .16, false), (v, b, w) => { if (bare) tidy(v, b, w); v.add(moved); if (ring && v.y < chin + moved.y - .006) fillHole(v, ring, mid); })), this.filmSkin);
+    }
+    const shift = (g: THREE.BufferGeometry) => g.translate(moved.x, moved.y, moved.z);
     if (look.face.beardLength) add(geom(k, `beard-${H}-${B}`, () => shift(beardShell(k, H))), beardMaterial(this.face, look.face.beardLength)).castShadow = false;
-    if (look.hair !== "none") { const W = look.hair, parts = ["a", "b"].slice(0, look.cut === "ponytail" ? 2 : 1); let made: THREE.BufferGeometry[] | null = null;
-      parts.forEach((q, n) => { const m = onSkull(material(k, W, 2, look.hairColor), this.face); add(geom(k, `hair-${W}-${look.cut}-${H}-${B}-${q}`, () => shift((made ??= hairParts(k, W, look.cut, H))[n])), look.cut === "bob" ? cutLegs(m, this.face.fHead.value.y - .004, false) : m); }); }
-    add(geom(k, `scalp-${H}-${B}-${bare}`, () => shift(scalp(k, H, bare))), onSkull(new THREE.MeshStandardMaterial({ color: bald ? skinTone(look.skin) : lin(look.hairColor).multiplyScalar(.8), roughness: .9 }), this.face));
-    add(geom(k, `neck-${B}-${H}-${look.top}`, () => { const z = neckSize(k.src[H], SPOTS[H].head[1]); return neckSurface(this.at, { x: z.x, z: z.z, cz: z.cz + moved.z }, this.face.fHead.value.y, hole); }), new THREE.MeshStandardMaterial({ color: skinTone(look.skin), roughness: .85 }));
+    if (look.hair !== "none" && !own) { const W = look.hair, parts = ["a", "b"].slice(0, look.cut === "ponytail" ? 2 : 1); let made: THREE.BufferGeometry[] | null = null;
+      parts.forEach((q, n) => { const m = onSkull(isFilm(W) ? filmHair(k.src[W] as FilmSrc, lin(look.hairColor)) : material(k, W, 2, look.hairColor), this.face); add(geom(k, `hair-${W}-${look.cut}-${H}-${B}-${q}`, () => shift((made ??= hairParts(k, W, look.cut, H))[n])), look.cut === "bob" ? cutLegs(m, this.face.fHead.value.y - .004, false) : m); }); }
+    if (!own) add(geom(k, `scalp-${H}-${B}-${bare}-${!look.buzz && look.hair !== "none"}`, () => shift(scalp(k, H, bare, !look.buzz && look.hair !== "none"))), onSkull(this.scalpSkin = new THREE.MeshStandardMaterial({ color: bald ? skinTone(look.skin) : lin(look.hairColor).multiplyScalar(.8), roughness: .9 }), this.face));
     for (const n of ORDER) { const c = CHILD[n]; this.C[n] = new THREE.Quaternion(); if (c && /Arm|Hand|UpLeg|Leg/.test(n)) { const d = this.at[c].clone().sub(this.at[n]).normalize(); this.C[n].setFromUnitVectors(d, V(0, d.y, /Leg/.test(n) ? d.z : d.z * .4).normalize()); } }
     this.group.scale.set(UNIT * look.width, UNIT, UNIT * look.width);
     this.legs = this.at.Hips.y; this.sole = this.at.LeftToeBase.y;
@@ -305,6 +304,7 @@ export class Person {
     this.open = to(this.open, pose.walking && pose.anim === "idle" ? 0 : f.mouth === "open" ? .85 * chat : f.mouth === "o" ? .5 : 0, 20); const F = this.face, rest = this.look.face, md = MOUTH_MOOD[f.mouth === "flat" || f.mouth === "frown" || f.mouth === "pucker" ? f.mouth : "base"];
     const talking = f.mouth === "open" || f.mouth === "o", glad = this.happy || (rest.happy && f.eyes === "base" ? 1 : 0), yawn = md.curve ? 0 : rest.open;
     F.uFace.value.set(glad ? 0 : rest.lids + (1 - rest.lids) * this.blink, glad, talking ? this.open : Math.max(this.open, yawn), F.uFace.value.w); F.fBrow2.value.w = talking || md.curve || md.pucker ? 0 : rest.tongue; F.fMood.value.set(to(F.fMood.value.x, Math.max(md.curve, -1.9 - rest.mouth[2]), 12), to(F.fMood.value.y, md.pucker, 12), glad ? 0 : rest.wink, 0);
+    if (this.film) { const g = this.look2; if (this.clock > g.at) { g.at = this.clock + .9 + Math.random() * 2.4; const away = Math.random() < .45; g.x = away ? (Math.random() - .5) * .007 : 0; g.y = away ? (Math.random() - .5) * .002 : 0; } const e = this.film.uGaze.value; e.set(to(e.x, g.x, 22), to(e.y, g.y, 22)); }
     const R: Record<string, THREE.Quaternion> = {}; const mul = (...a: THREE.Quaternion[]) => a.reduce((s, x) => s.multiply(x), new THREE.Quaternion());
     const body = E(r.bx, r.by, r.bz), sp = (f: number) => E(r.sx * f, r.sy * f, r.sz * f), hd = (f: number) => E(r.hx * f, r.hy * f, r.hz * f);
     R.Hips = body; R.Spine02 = mul(body, sp(.35)); R.Spine01 = mul(body, sp(.7)); R.Spine = mul(body, sp(1)); R.neck = mul(R.Spine, hd(.45)); R.Head = mul(R.Spine, hd(1));
@@ -378,11 +378,7 @@ function tidyHead(k: Kit, w: Who, bare: boolean): Warp {
     if (fore) { const m = mask(v) * (1 - ss(ax, EARS, EARS + .006)); underSkull(v, skull, m); fore(v, m); }
     intoNeck(v, thin, (1 - ss(v.y, S.head[1] - .004, S.head[1] + .02)) * (1 - ss(v.z, h.ear.z + .035, h.ear.z + .055))); };
 }
-/** The ears of one head on another: same height beside the eyes, same distance from the skull. */
-function earsOf(k: Kit, from: Who, to: Who): THREE.BufferGeometry {
-  const a = k.head[from], b = k.head[to], s = k.src[from], mid = (t: number, c: number) => (s.pos[s.idx[t * 3] * 3 + c] + s.pos[s.idx[t * 3 + 1] * 3 + c] + s.pos[s.idx[t * 3 + 2] * 3 + c]) / 3;
-  return build(k, from, pick(k, from, (t) => s.tri[t] === 0 && Math.abs(mid(t, 0) - a.ear.x) > a.w * .4 && Math.abs(mid(t, 1) - a.mid.y) < .06 && Math.abs(mid(t, 2) - a.ear.z) < .05, false), (v) => { const d = v.x - a.ear.x; v.set(b.ear.x + Math.sign(d) * (Math.abs(d) - a.w * .44 + b.w * .44 - .006), v.y - a.mid.y + b.mid.y, v.z - a.mid.z + b.mid.z); }, true);
-}
-function scalp(k: Kit, w: Who, bare: boolean) { const { c, r } = skullOf(k, w), cy = c.y, g = new THREE.SphereGeometry(1, bare ? 96 : 40, bare ? 72 : 28); g.scale(r.x, r.y, r.z); { const P = g.attributes.position; for (let i = 0; i < P.count; i++) if (P.getY(i) < 0) { P.setY(i, P.getY(i) * 1.35); P.setZ(i, P.getZ(i) * (1 - .1 * Math.min(1, -P.getY(i) / .1))); } for (let i = 0; i < P.count; i++) P.setY(i, Math.max(P.getY(i), SPOTS[w].head[1] + .026 - cy)); if (bare) { const fore = foreheadOf(k, w), v = V(); for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).add(c); fore(v, 1); P.setZ(i, v.z - c.z); } } g.computeVertexNormals(); } g.translate(c.x, cy, c.z); g.deleteAttribute("uv"); return rigid(g, () => [5, 0, 0]); }
+/** The round head under the hair. `under`: a hair model covers it, so the back stays well inside that hair. */
+function scalp(k: Kit, w: Who, bare: boolean, under = false) { const { c, r } = skullOf(k, w), cy = c.y, g = new THREE.SphereGeometry(1, bare ? 96 : 40, bare ? 72 : 28); g.scale(r.x, r.y, r.z); if (under) { const P = g.attributes.position; for (let i = 0; i < P.count; i++) if (P.getZ(i) < 0) P.setZ(i, P.getZ(i) * .84); } { const P = g.attributes.position; for (let i = 0; i < P.count; i++) if (P.getY(i) < 0) { P.setY(i, P.getY(i) * 1.35); P.setZ(i, P.getZ(i) * (1 - .1 * Math.min(1, -P.getY(i) / .1))); } for (let i = 0; i < P.count; i++) P.setY(i, Math.max(P.getY(i), SPOTS[w].head[1] + .026 - cy)); if (bare) { const fore = foreheadOf(k, w), v = V(); for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).add(c); fore(v, 1); P.setZ(i, v.z - c.z); } } g.computeVertexNormals(); } g.translate(c.x, cy, c.z); g.deleteAttribute("uv"); return rigid(g, () => [5, 0, 0]); }
 /** Depth of the middle of the bare neck. */
 function neckZ(s: Src) { let lo = 9, hi = -9; for (let t = 0; t < s.tri.length; t++) if (s.tri[t] === 0) for (let c = 0; c < 3; c++) { const i = s.idx[t * 3 + c] * 3; if (Math.abs(s.pos[i]) < .05 && Math.abs(s.pos[i + 1] - s.at.neck.y - .022) < .016) { lo = Math.min(lo, s.pos[i + 2]); hi = Math.max(hi, s.pos[i + 2]); } } return (lo + hi) / 2; }

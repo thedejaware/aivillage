@@ -80,6 +80,11 @@ export function previewFocusFor(id: TabId): PreviewFocus {
   return tabById(id).focus;
 }
 
+/** The fields of a tab for a look: only a non-binary look chooses between the two heads. */
+export function fieldsFor(tab: TabDef, gender: string): FieldDef[] {
+  return gender === "nonbinary" ? tab.fields : tab.fields.filter((f) => f.key !== "head");
+}
+
 /** Problems with the tab layout: look fields that are missing or appear more than once. Empty = fine. */
 export function coverageProblems(tabs: TabDef[] = BUILDER_TABS, header: (keyof Appearance)[] = HEADER_KEYS): string[] {
   const count = new Map<string, number>();

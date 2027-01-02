@@ -17,6 +17,7 @@ import { bodyShape, headShape } from "./features";
 import type { AvatarPose } from "./types";
 import { BIKE_BIG } from "./real/fit";
 import { CuttingFood } from "./real/CuttingFood";
+import { roomLight } from "./real/film";
 import { modelsFor, realLook, type RealLook } from "./real/look";
 import { Person, loadKit, readyKit, type Kit } from "./real/person";
 import { cutAt } from "./real/reach";
@@ -366,16 +367,19 @@ function useParts(look: RealLook): { kit: Kit; look: RealLook } | null | "failed
 }
 
 /** The accessories were made for the big chibi head: size and place on a real one. */
-function accessoryFit(kind: string, hair: string): { scale: number; position: [number, number, number] } {
+function accessoryFit(kind: string, hair: string, man: boolean): { scale: number; position: [number, number, number] } {
   if (kind.endsWith("glasses")) return { scale: 0.285, position: [0, 0.006, 0.024] };
   if (kind === "cap" || kind === "beanie") {
     const long = hair === "long" || hair === "bob" || hair === "pigtails";
-    return { scale: long ? 0.35 : 0.3, position: [0, long ? 0.022 : 0.016, long ? -0.004 : 0] };
+    return { scale: long ? 0.33 : man ? 0.295 : 0.285, position: [0, long ? 0.014 : man ? 0.002 : 0.006, long ? 0.002 : man ? 0.02 : 0.014] };
   }
   if (kind === "headphones") return { scale: 0.275, position: [0, 0.004, 0] };
   if (kind === "flower") return { scale: 0.27, position: [0.006, 0, 0.004] };
   return { scale: 0.31, position: [0, 0.008, 0] };
 }
+
+/** how much light from all sides the film head gets by day */
+const FILM_LIGHT = 0.22;
 
 /** The realistic villager: same pose, props and accessories as the chibi one, on a real body. */
 function RealAvatar({ kit, look, appearance: a, pose, scale = 1 }: { kit: Kit; look: RealLook; appearance: Appearance; pose: () => AvatarPose; scale?: number }) {
@@ -387,8 +391,18 @@ function RealAvatar({ kit, look, appearance: a, pose, scale = 1 }: { kit: Kit; l
   const size = bodyShape(a).scale;
   const m = person.mounts;
 
+  const sky = useRef<THREE.HemisphereLight | null>(null);
+
   useFrame((state, delta) => {
     const p = pose();
+    if (person.filmSkin) {
+      // the soft room light follows the light of the sky, so the face is not bright at night
+      if (!sky.current) state.scene.traverse((o) => { if ((o as THREE.HemisphereLight).isHemisphereLight) sky.current = o as THREE.HemisphereLight; });
+      const c = sky.current?.color, day = c ? Math.min(1, (sky.current!.intensity * (c.r * 0.3 + c.g * 0.59 + c.b * 0.11)) / 0.7) : 1;
+      if (!person.filmSkin.envMap) { person.filmSkin.envMap = roomLight(state.gl); person.filmSkin.needsUpdate = true; }
+      person.filmSkin.envMapIntensity = FILM_LIGHT * day;
+      if (person.scalpSkin) { if (!person.scalpSkin.envMap) { person.scalpSkin.envMap = person.filmSkin.envMap; person.scalpSkin.needsUpdate = true; } person.scalpSkin.envMapIntensity = FILM_LIGHT * day; }
+    }
     person.size = scale * size;
     person.update(p, Math.min(delta, 0.1));
     const r = person.rig;
@@ -416,7 +430,7 @@ function RealAvatar({ kit, look, appearance: a, pose, scale = 1 }: { kit: Kit; l
       </primitive>
       <primitive object={m.head}>
         {/* the accessories were made for the big chibi head */}
-        <group {...accessoryFit(a.accessory, a.hair)}>
+        <group {...accessoryFit(a.accessory, a.hair, look.head === "filmman")}>
           <Accessory kind={a.accessory} hair={a.hair} outfitColor={colorHex(OUTFIT_COLORS, a.outfitColor)} />
         </group>
       </primitive>

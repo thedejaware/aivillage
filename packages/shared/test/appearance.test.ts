@@ -76,12 +76,29 @@ import {
 } from "../src/index.js";
 
 describe("face and body features", () => {
-  const lists = { HEADS, FACE_SHAPES, EYE_SHAPES, EYE_COLORS, BROWS, LASHES, NOSES, MOUTHS, LIP_COLORS, BLUSH, FACIAL_HAIR, BUILDS, HEIGHTS };
+  const lists = { FACE_SHAPES, EYE_SHAPES, EYE_COLORS, BROWS, LASHES, NOSES, MOUTHS, LIP_COLORS, BLUSH, FACIAL_HAIR, BUILDS, HEIGHTS };
 
   it("every feature offers a real choice with unique ids", () => {
     for (const [name, list] of Object.entries(lists)) {
       expect(list.length, name).toBeGreaterThanOrEqual(3);
       expect(new Set(list.map((o) => o.id)).size, name).toBe(list.length);
+    }
+  });
+
+  it("there is one head for women and one for men; only a non-binary look can choose", () => {
+    expect(HEADS.map((h) => h.id)).toEqual(["w5", "m3"]);
+    expect(GENDER_PRESETS.female.head).toBe("w5");
+    expect(GENDER_PRESETS.male.head).toBe("m3");
+    expect(validateAppearance({ gender: "female", head: "m3" }).head).toBe("w5");
+    expect(validateAppearance({ gender: "male", head: "w5" }).head).toBe("m3");
+    expect(validateAppearance({ gender: "nonbinary", head: "m3" }).head).toBe("m3");
+    expect(validateAppearance({ gender: "nonbinary", head: "w5" }).head).toBe("w5");
+  });
+
+  it("looks saved with one of the old six faces get the new head, and keep everything else", () => {
+    for (const [gender, head, now] of [["female", "w1", "w5"], ["female", "w4", "w5"], ["male", "m1", "m3"], ["male", "m2", "m3"]]) {
+      const saved = { ...withGender(DEFAULT_APPEARANCE, gender), head, hair: "curly", nose: "round", eyeShape: "wide", outfit: "overalls" };
+      expect(validateAppearance(saved)).toEqual({ ...saved, head: now });
     }
   });
 
@@ -94,6 +111,10 @@ describe("face and body features", () => {
     const f = GENDER_PRESETS.female;
     const differ = FEATURE_KEYS.filter((k) => m[k] !== f[k]);
     expect(differ.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("every gender starts with its head as it was made, nothing bent", () => {
+    for (const g of GENDERS) expect(GENDER_PRESETS[g.id]).toMatchObject({ faceShape: "oval", eyeShape: "almond", brows: "natural", nose: "straight", mouth: "natural", lipColor: "natural" });
   });
 
   it("every preset uses valid ids", () => {
